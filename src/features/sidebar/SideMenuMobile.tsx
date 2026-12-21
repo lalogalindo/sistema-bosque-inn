@@ -1,12 +1,14 @@
+import { useSyncExternalStore } from 'react';
+import { alpha } from '@mui/material/styles';
 import Avatar from '@mui/material/Avatar';
-import Divider from '@mui/material/Divider';
 import Drawer, { drawerClasses } from '@mui/material/Drawer';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
 
-import MenuContent from '../sidebar/MenuContent';
-import { getSession } from '../auth/auth.store';
+import MenuContent from './MenuContent';
+import { formatRoleLabel } from './SideMenu';
+import { getSession, subscribeSession } from '../auth/auth.store';
 
 interface SideMenuMobileProps {
   open: boolean | undefined;
@@ -14,62 +16,82 @@ interface SideMenuMobileProps {
 }
 
 export default function SideMenuMobile({ open, toggleDrawer }: SideMenuMobileProps) {
-  const session = getSession();
+  const session = useSyncExternalStore(subscribeSession, getSession, getSession);
+  const displayName = session?.name ?? session?.username ?? 'Usuario';
+  const initial = displayName.trim().charAt(0).toUpperCase() || 'U';
 
   return (
     <Drawer
-      anchor="right"
+      anchor="left"
       open={open}
       onClose={toggleDrawer(false)}
-      sx={{
-        zIndex: (theme) => theme.zIndex.drawer + 1,
+      sx={(theme) => ({
+        zIndex: theme.zIndex.drawer + 1,
         [`& .${drawerClasses.paper}`]: {
           backgroundImage: 'none',
-          backgroundColor: 'background.paper',
-          width: '70dvw',
-          maxWidth: 320,
+          backgroundColor: theme.palette.bosque.sidebar,
+          color: theme.palette.bosque.sidebarText,
+          width: 260,
+          maxWidth: '82vw',
         },
-      }}
+      })}
     >
       <Stack sx={{ height: '100%' }}>
-        {/* Header igual a desktop */}
         <Stack
           direction="row"
-          sx={{
-            p: 2,
-            gap: 1,
+          sx={(theme) => ({
+            px: 2.5,
+            py: 2.5,
+            gap: 1.5,
             alignItems: 'center',
-            borderTop: '1px solid',
-            borderColor: 'divider',
-          }}
+            borderBottom: `1px solid ${alpha(theme.palette.bosque.sidebarText, 0.14)}`,
+          })}
         >
           <Avatar
-            sizes="small"
-            alt={session?.name ?? session?.username ?? 'Usuario'}
-            src="/static/images/avatar/7.jpg"
-            sx={{ width: 36, height: 36 }}
-          />
-          <Box sx={{ mr: 'auto' }}>
-            <Typography variant="body2" sx={{ fontWeight: 500, lineHeight: '16px' }}>
-              {session?.name ?? session?.username ?? 'Usuario'}
+            alt={displayName}
+            sx={(theme) => ({
+              width: 40,
+              height: 40,
+              bgcolor: theme.palette.bosque.avatarBg,
+              color: theme.palette.bosque.avatarText,
+              fontWeight: 700,
+              fontSize: '0.95rem',
+            })}
+          >
+            {initial}
+          </Avatar>
+          <Box sx={{ minWidth: 0, flex: 1 }}>
+            <Typography
+              variant="body2"
+              noWrap
+              sx={{ fontWeight: 700, color: '#ffffff', lineHeight: 1.25 }}
+            >
+              {displayName}
+            </Typography>
+            <Typography
+              variant="caption"
+              noWrap
+              sx={(theme) => ({
+                display: 'block',
+                color: alpha(theme.palette.bosque.sidebarText, 0.78),
+                lineHeight: 1.3,
+                mt: 0.25,
+              })}
+            >
+              {formatRoleLabel(session?.role)}
             </Typography>
           </Box>
         </Stack>
 
-        <Divider />
-
-        {/* Contenido igual a desktop */}
         <Box
           sx={{
-            overflow: 'auto',
-            height: '100%',
+            overflowY: 'auto',
+            flex: 1,
             display: 'flex',
             flexDirection: 'column',
           }}
-          // Bonus: cerrar drawer al hacer click en cualquier opción del menú
-          onClick={toggleDrawer(false)}
         >
-          <MenuContent />
+          <MenuContent onNavigate={toggleDrawer(false)} />
         </Box>
       </Stack>
     </Drawer>

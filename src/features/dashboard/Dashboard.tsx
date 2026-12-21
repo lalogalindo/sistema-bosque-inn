@@ -2,7 +2,6 @@ import type {} from '@mui/x-date-pickers/themeAugmentation';
 import type {} from '@mui/x-charts/themeAugmentation';
 import type {} from '@mui/x-data-grid/themeAugmentation';
 import type {} from '@mui/x-tree-view/themeAugmentation';
-import { alpha } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import Box from '@mui/material/Box';
 import Stack from '@mui/material/Stack';
@@ -11,6 +10,7 @@ import AppNavbar from '../sidebar/AppNavbar';
 import Header from '../../template/dashboard/components/Header';
 import SideMenu from '../sidebar/SideMenu';
 import AppTheme from '../../template/shared-theme/AppTheme';
+import { ToastProvider } from './ToastContext';
 import {
   chartsCustomizations,
   datePickersCustomizations,
@@ -27,34 +27,37 @@ export default function Dashboard(props: { disableCustomTheme?: boolean }) {
   return (
     <AppTheme {...props} themeComponents={xThemeComponents}>
       <CssBaseline enableColorScheme />
-      <Box sx={{ display: 'flex' }}>
-        <SideMenu />
-        <AppNavbar />
-        {/* Main content */}
-        <Box
-          component="main"
-          sx={(theme) => ({
-            flexGrow: 1,
-            backgroundColor: theme.vars
-              ? `rgba(${theme.vars.palette.background.defaultChannel} / 1)`
-              : alpha(theme.palette.background.default, 1),
-            overflow: 'auto',
-          })}
-        >
-          <Stack
-            spacing={2}
+      <ToastProvider>
+        <Box sx={{ display: 'flex', minHeight: '100vh', width: '100%', overflowX: 'hidden' }}>
+          <SideMenu />
+          <AppNavbar />
+          <Box
+            component="main"
             sx={{
-              alignItems: 'center',
-              mx: 3,
-              pb: 5,
-              mt: { xs: 8, md: 0 },
+              flexGrow: 1,
+              minWidth: 0,
+              minHeight: '100vh',
+              backgroundColor: 'background.default',
+              overflowX: 'hidden',
             }}
           >
-            <Header />
-            <Outlet />
-          </Stack>
+            <Stack
+              spacing={1.5}
+              sx={{
+                width: '100%',
+                maxWidth: 1200,
+                mx: 'auto',
+                px: { xs: 2, sm: 3, md: 4 },
+                pb: 6,
+                pt: { xs: 9.5, md: 3 },
+              }}
+            >
+              <Header />
+              <Outlet />
+            </Stack>
+          </Box>
         </Box>
-      </Box>
+      </ToastProvider>
     </AppTheme>
   );
 }

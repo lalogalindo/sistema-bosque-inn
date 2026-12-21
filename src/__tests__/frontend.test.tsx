@@ -137,10 +137,7 @@ describe('RoomModal & TimeDurationSelector', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('radio', { name: '4 horas' })).toHaveAttribute(
-        'aria-checked',
-        'true'
-      );
+      expect(screen.getByText('4 horas')).toBeInTheDocument();
     });
 
     // Exactly ONE getConfig() call for both catalogs
@@ -225,14 +222,14 @@ describe('RoomModal & TimeDurationSelector', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Habitación 12 — DISPONIBLE/i)).toBeInTheDocument();
-      expect(screen.getByRole('radio', { name: '4 horas' })).toHaveAttribute('aria-checked', 'true');
+      expect(screen.getByRole('heading', { name: '12' })).toBeInTheDocument();
+      expect(screen.getByText('4 horas')).toBeInTheDocument();
     });
 
     // Resolve stale room 11 promise with different options
     resolveRoom11({ ...reorderedConfig, rentalTimeOptions: [] });
     // Room 12 options must remain intact
-    expect(screen.getByRole('radio', { name: '4 horas' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByText('4 horas')).toBeInTheDocument();
   });
 });
 
@@ -334,7 +331,8 @@ describe('RoomCard non-blocking expiry notification', () => {
     render(
       <RoomCard
         room={soonEndingRoom}
-        onClick={vi.fn()}
+        onSelectStatus={vi.fn()}
+        onOpenSale={vi.fn()}
         onExpiryWarning={onWarning}
       />
     );

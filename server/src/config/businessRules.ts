@@ -4,7 +4,7 @@ export const DEFAULT_RENTAL_MINUTES = 240;
 export const ALLOWED_EXTEND_MINUTES = [30, 60, 120, 180] as const;
 export const DEFAULT_EXTEND_MINUTES = 120;
 
-export const ALLOWED_ENTRY_TYPES = ['CAR', 'WALKIN'] as const;
+export const ALLOWED_ENTRY_TYPES = ['CAR', 'WALKIN', 'TAXI'] as const;
 export type EntryType = (typeof ALLOWED_ENTRY_TYPES)[number];
 
 export const ALLOWED_ROOM_STATUSES = [

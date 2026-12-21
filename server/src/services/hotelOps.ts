@@ -124,7 +124,7 @@ export async function issueTicket(args: {
     throw new HttpError(400, 'Duración de renta inválida. Opciones permitidas: 120, 240, 360 o 720 minutos.');
   }
   if (!isValidEntryType(entryType)) {
-    throw new HttpError(400, 'Tipo de entrada inválido. Permitidos: CAR o WALKIN.');
+    throw new HttpError(400, 'Tipo de entrada inválido. Permitidos: CAR, WALKIN o TAXI.');
   }
 
   return withTransaction(async (client) => {
@@ -669,6 +669,78 @@ export async function updateRoomCost(args: {
     );
 
     return { ok: true as const, roomId, cost: newCost, previousCost: oldCost };
+  });
+}
+
+export async function updateRoomConfig(args: {
+  roomId: string;
+  name: unknown;
+  cost: unknown;
+  baseMinutes: unknown;
+  actorUserId: string;
+}) {
+  const { roomId, name, cost, baseMinutes, actorUserId } = args;
+
+  const trimmedName = typeof name === 'string' ? name.trim() : '';
+  if (!trimmedName || trimmedName.length > 60) {
+    throw new HttpError(400, 'El nombre de la habitación es obligatorio (máximo 60 caracteres).');
+  }
+
+  const numericCost = Number(cost);
+  if (!Number.isFinite(numericCost) || numericCost <= 0 || numericCost > 100_000) {
+    throw new HttpError(400, 'El costo debe ser un monto válido mayor a $0.00 MXN.');
+  }
+  const newCost = roundMoney(numericCost);
+
+  const parsedMinutes = Math.round(Number(baseMinutes));
+  if (!Number.isFinite(parsedMinutes) || parsedMinutes <= 0 || parsedMinutes > 24 * 60) {
+    throw new HttpError(400, 'El tiempo base debe ser mayor a 0 y máximo 24 horas.');
+  }
+
+  return withTransaction(async (client) => {
+    const roomRes = await client.query<{
+      id: string;
+      number: number;
+      cost: string;
+    }>(`SELECT id, number, cost FROM public.rooms WHERE id = $1 FOR UPDATE`, [roomId]);
+
+    const room = roomRes.rows[0];
+    if (!room) {
+      throw new HttpError(404, 'Habitación no encontrada.');
+    }
+
+    const oldCost = parseRequiredMoney(room.cost, 'room.cost');
+
+    await client.query(
+      `UPDATE public.rooms
+       SET name = $1, cost = $2, base_minutes = $3
+       WHERE id = $4`,
+      [trimmedName, newCost, parsedMinutes, roomId]
+    );
+
+    if (oldCost !== newCost) {
+      await client.query(
+        `INSERT INTO public.room_logs (
+           room_id, room_number, type, amount, at, note, created_by_user
+         )
+         VALUES ($1, $2, 'PRICE_CHANGE', $3, now(), $4, $5::uuid)`,
+        [
+          roomId,
+          room.number,
+          newCost,
+          `Configuración actualizada: ${trimmedName}, costo base $${oldCost.toFixed(2)} -> $${newCost.toFixed(2)} MXN, tiempo base ${parsedMinutes} min`,
+          actorUserId,
+        ]
+      );
+    }
+
+    return {
+      ok: true as const,
+      roomId,
+      name: trimmedName,
+      cost: newCost,
+      baseMinutes: parsedMinutes,
+    };
   });
 }
 

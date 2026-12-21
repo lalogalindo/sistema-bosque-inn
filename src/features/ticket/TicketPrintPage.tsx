@@ -117,7 +117,14 @@ export default function TicketPrintPage() {
         <div><strong>Habitación:</strong> {ticket.roomNumber}</div>
         <div><strong>Fecha:</strong> {fmtDate(ticket.createdAt)}</div>
         <div><strong>Tiempo inicial:</strong> {formatExactDuration(ticket.minutes)}</div>
-        <div><strong>Entrada:</strong> {ticket.entryType === 'CAR' ? 'En coche' : 'Caminando'}</div>
+        <div>
+          <strong>Entrada:</strong>{' '}
+          {ticket.entryType === 'CAR'
+            ? 'En coche'
+            : ticket.entryType === 'TAXI'
+              ? 'En taxi'
+              : 'Caminando'}
+        </div>
 
         <Divider sx={{ my: 1 }} />
 

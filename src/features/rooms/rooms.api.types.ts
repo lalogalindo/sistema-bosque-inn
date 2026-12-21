@@ -1,6 +1,6 @@
 import type { RoomStatus } from './rooms.types';
 
-export type EntryType = 'CAR' | 'WALKIN';
+export type EntryType = 'CAR' | 'WALKIN' | 'TAXI';
 
 export type TimeOption = {
   id: string;

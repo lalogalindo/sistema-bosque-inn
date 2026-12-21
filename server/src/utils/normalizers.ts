@@ -27,8 +27,10 @@ export type NormalizedActiveSession = {
 export type NormalizedRoom = {
   id: string;
   number: number;
+  name?: string;
   status: RoomStatus;
   cost: number;
+  baseMinutes?: number;
   activeSession: NormalizedActiveSession | null;
 };
 
@@ -102,11 +104,16 @@ export function normalizeRoom(
   raw: Record<string, any>,
   sessionRaw?: Record<string, any> | null
 ): NormalizedRoom {
+  const baseMinutesRaw = raw.baseMinutes ?? raw.base_minutes;
   return {
     id: String(raw.id),
     number: Number(raw.number),
+    ...(typeof raw.name === 'string' && raw.name.trim() ? { name: raw.name.trim() } : {}),
     status: raw.status as RoomStatus,
     cost: parseRequiredMoney(raw.cost, 'room.cost'),
+    ...(baseMinutesRaw !== undefined && baseMinutesRaw !== null
+      ? { baseMinutes: Number(baseMinutesRaw) }
+      : {}),
     activeSession: sessionRaw ? normalizeActiveSession(sessionRaw, { includePhoto: false }) : null,
   };
 }

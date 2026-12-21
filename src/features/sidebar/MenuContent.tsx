@@ -1,5 +1,7 @@
+import * as React from 'react';
 import { useSyncExternalStore } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
+import { alpha } from '@mui/material/styles';
 
 import List from '@mui/material/List';
 import ListItem from '@mui/material/ListItem';
@@ -8,11 +10,10 @@ import ListItemIcon from '@mui/material/ListItemIcon';
 import ListItemText from '@mui/material/ListItemText';
 import Stack from '@mui/material/Stack';
 
-import HomeRoundedIcon from '@mui/icons-material/HomeRounded';
-import AnalyticsRoundedIcon from '@mui/icons-material/AnalyticsRounded';
-import PeopleRoundedIcon from '@mui/icons-material/PeopleRounded';
-
-import LogoutIcon from '@mui/icons-material/Logout';
+import HomeOutlinedIcon from '@mui/icons-material/HomeOutlined';
+import CreditCardOutlinedIcon from '@mui/icons-material/CreditCardOutlined';
+import PeopleOutlineRoundedIcon from '@mui/icons-material/PeopleOutlineRounded';
+import LogoutRoundedIcon from '@mui/icons-material/LogoutRounded';
 
 import { useLogout } from '../auth/useLogout';
 import { getCurrentUser, subscribeSession } from '../auth/auth.store';
@@ -25,24 +26,25 @@ type MenuItem = {
 };
 
 const mainListItems: MenuItem[] = [
-  { text: 'Habitaciones', to: '/', icon: <HomeRoundedIcon />, adminOnly: false },
-  { text: 'Corte de Caja', to: '/reports', icon: <AnalyticsRoundedIcon />, adminOnly: true },
-  { text: 'Usuarios', to: '/users', icon: <PeopleRoundedIcon />, adminOnly: true },
+  { text: 'Habitaciones', to: '/', icon: <HomeOutlinedIcon fontSize="small" />, adminOnly: false },
+  { text: 'Corte de Caja', to: '/reports', icon: <CreditCardOutlinedIcon fontSize="small" />, adminOnly: true },
+  { text: 'Usuarios', to: '/users', icon: <PeopleOutlineRoundedIcon fontSize="small" />, adminOnly: true },
 ];
 
-export default function MenuContent() {
+export default function MenuContent({ onNavigate }: { onNavigate?: () => void }) {
   const logout = useLogout();
   const { pathname } = useLocation();
   const user = useSyncExternalStore(subscribeSession, getCurrentUser, getCurrentUser);
   const isAdmin = user?.role?.toUpperCase() === 'ADMIN';
 
-  const visibleItems = mainListItems.filter(item => !item.adminOnly || isAdmin);
+  const visibleItems = mainListItems.filter((item) => !item.adminOnly || isAdmin);
 
   return (
-    <Stack sx={{ flexGrow: 1, p: 1, justifyContent: 'space-between' }}>
-      <List dense>
+    <Stack sx={{ flexGrow: 1, px: 1.5, py: 2, justifyContent: 'space-between' }}>
+      <List disablePadding sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
         {visibleItems.map((item) => {
-          const selected = pathname === item.to || (item.to !== '/' && pathname.startsWith(item.to));
+          const selected =
+            pathname === item.to || (item.to !== '/' && pathname.startsWith(item.to));
 
           return (
             <ListItem key={item.to} disablePadding sx={{ display: 'block' }}>
@@ -50,22 +52,98 @@ export default function MenuContent() {
                 component={NavLink}
                 to={item.to}
                 selected={selected}
+                onClick={onNavigate}
+                sx={(theme) => ({
+                  borderRadius: '10px',
+                  px: 1.75,
+                  py: 1.2,
+                  gap: 1.5,
+                  color: selected
+                    ? theme.palette.bosque.sidebarActiveText
+                    : theme.palette.bosque.sidebarText,
+                  backgroundColor: selected
+                    ? theme.palette.bosque.sidebarActive
+                    : 'transparent',
+                  '&:hover': {
+                    backgroundColor: selected
+                      ? theme.palette.bosque.sidebarActive
+                      : theme.palette.bosque.sidebarHover,
+                  },
+                  '&.Mui-selected': {
+                    backgroundColor: theme.palette.bosque.sidebarActive,
+                    color: theme.palette.bosque.sidebarActiveText,
+                    '&:hover': {
+                      backgroundColor: theme.palette.bosque.sidebarActive,
+                    },
+                  },
+                })}
               >
-                <ListItemIcon>{item.icon}</ListItemIcon>
-                <ListItemText primary={item.text} />
+                <ListItemIcon
+                  sx={{
+                    minWidth: 0,
+                    color: 'inherit',
+                  }}
+                >
+                  {item.icon}
+                </ListItemIcon>
+                <ListItemText
+                  primary={item.text}
+                  slotProps={{
+                    primary: {
+                      sx: {
+                        fontSize: '0.92rem',
+                        fontWeight: selected ? 600 : 400,
+                        color: 'inherit',
+                      },
+                    },
+                  }}
+                />
               </ListItemButton>
             </ListItem>
           );
         })}
       </List>
 
-      <List dense>
+      <List
+        disablePadding
+        sx={(theme) => ({
+          pt: 1.5,
+          mt: 2,
+          borderTop: `1px solid ${alpha(theme.palette.bosque.sidebarText, 0.14)}`,
+        })}
+      >
         <ListItem disablePadding sx={{ display: 'block' }}>
-          <ListItemButton onClick={logout}>
-            <ListItemIcon>
-              <LogoutIcon />
+          <ListItemButton
+            onClick={() => {
+              onNavigate?.();
+              logout();
+            }}
+            sx={(theme) => ({
+              borderRadius: '10px',
+              px: 1.75,
+              py: 1.15,
+              gap: 1.5,
+              color: theme.palette.bosque.sidebarText,
+              '&:hover': {
+                backgroundColor: theme.palette.bosque.sidebarHover,
+              },
+            })}
+          >
+            <ListItemIcon sx={{ minWidth: 0, color: 'inherit' }}>
+              <LogoutRoundedIcon fontSize="small" />
             </ListItemIcon>
-            <ListItemText primary="Cerrar sesión" />
+            <ListItemText
+              primary="Cerrar sesión"
+              slotProps={{
+                primary: {
+                  sx: {
+                    fontSize: '0.9rem',
+                    fontWeight: 500,
+                    color: 'inherit',
+                  },
+                },
+              }}
+            />
           </ListItemButton>
         </ListItem>
       </List>

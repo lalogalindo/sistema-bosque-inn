@@ -27,6 +27,7 @@ import {
   recordGeneralSale,
   recordTicketReprint,
   saveRoomVehicle,
+  updateRoomConfig,
   updateRoomCost,
   updateRoomStatus,
 } from './services/hotelOps.js';
@@ -242,8 +243,8 @@ export function createApp() {
     asyncHandler(async (_req, res) => {
       const pool = getDbPool();
       const [roomsRes, sessionsRes] = await Promise.all([
-        pool.query<{ id: string; number: number; status: string; cost: string }>(
-          `SELECT id, number, status, cost
+        pool.query<Record<string, any>>(
+          `SELECT *
            FROM public.rooms
            ORDER BY number ASC`
         ),
@@ -342,6 +343,21 @@ export function createApp() {
       const result = await updateRoomCost({
         roomId: String(req.params.id),
         cost: req.body?.cost,
+        actorUserId: req.auth!.userId,
+      });
+      res.json(result);
+    })
+  );
+
+  app.patch(
+    '/api/rooms/:id/config',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const result = await updateRoomConfig({
+        roomId: String(req.params.id),
+        name: req.body?.name,
+        cost: req.body?.cost,
+        baseMinutes: req.body?.baseMinutes,
         actorUserId: req.auth!.userId,
       });
       res.json(result);
@@ -733,9 +749,12 @@ export function createApp() {
            LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
           [...params, pageSize, offset]
         ),
-        // Live room status snapshot
-        pool.query<{ id: string; number: number; status: string }>(
-          `SELECT id, number, status FROM public.rooms ORDER BY number ASC`
+        // Live room status snapshot (including active entry_type for taxi badge)
+        pool.query<Record<string, any>>(
+          `SELECT r.*, s.entry_type
+           FROM public.rooms r
+           LEFT JOIN public.active_sessions s ON s.room_id = r.id
+           ORDER BY r.number ASC`
         ),
       ]);
 
@@ -794,7 +813,9 @@ export function createApp() {
         rooms: roomsRes.rows.map((r) => ({
           id: r.id,
           number: Number(r.number),
+          ...(typeof r.name === 'string' && r.name.trim() ? { name: r.name.trim() } : {}),
           status: r.status,
+          entryType: r.entry_type ?? null,
         })),
       });
     })

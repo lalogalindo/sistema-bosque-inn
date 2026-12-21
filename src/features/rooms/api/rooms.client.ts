@@ -64,8 +64,13 @@ export function normalizeRoom(raw: Record<string, any>): RoomWithSession {
   return {
     id: String(raw.id),
     number: Number(raw.number),
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : undefined,
     status: raw.status as RoomStatus,
     cost: parseStrictMoney(raw.cost, 'room.cost'),
+    baseMinutes:
+      raw.baseMinutes !== undefined || raw.base_minutes !== undefined
+        ? Number(raw.baseMinutes ?? raw.base_minutes)
+        : undefined,
     activeSession: rawSession ? normalizeActiveSession(rawSession) : null,
   };
 }
@@ -94,4 +99,16 @@ export const roomsApi = {
       `/api/rooms/${encodeURIComponent(roomId)}/cost`,
       { cost }
     ),
+
+  updateConfig: (
+    roomId: string,
+    body: { name: string; cost: number; baseMinutes: number }
+  ) =>
+    http.patch<{
+      ok: true;
+      roomId: string;
+      name: string;
+      cost: number;
+      baseMinutes: number;
+    }>(`/api/rooms/${encodeURIComponent(roomId)}/config`, body),
 };

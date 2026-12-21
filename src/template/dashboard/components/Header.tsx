@@ -1,21 +1,31 @@
 import Stack from '@mui/material/Stack';
-import NavbarBreadcrumbs from './NavbarBreadcrumbs';
+import Typography from '@mui/material/Typography';
 
 export default function Header() {
   return (
     <Stack
       direction="row"
       sx={{
-        display: { xs: 'none', md: 'flex' },
         width: '100%',
-        alignItems: { xs: 'flex-start', md: 'center' },
+        alignItems: 'center',
         justifyContent: 'space-between',
-        maxWidth: { sm: '100%', md: '1700px' },
-        pt: 1.5,
       }}
-      spacing={2}
+      spacing={1}
     >
-      <NavbarBreadcrumbs />
+      <Stack direction="row" spacing={0.75} alignItems="center">
+        <Typography variant="body2" sx={{ color: 'text.secondary', fontSize: '0.85rem' }}>
+          Dashboard
+        </Typography>
+        <Typography variant="body2" sx={{ color: 'text.secondary', fontSize: '0.85rem' }}>
+          /
+        </Typography>
+        <Typography
+          variant="body2"
+          sx={{ color: 'text.primary', fontWeight: 600, fontSize: '0.85rem' }}
+        >
+          Home
+        </Typography>
+      </Stack>
     </Stack>
   );
 }

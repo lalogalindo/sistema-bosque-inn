@@ -1,46 +1,64 @@
-import { Theme, alpha, Components } from '@mui/material/styles';
-import { gray, orange } from '../themePrimitives';
+import { Theme, Components } from '@mui/material/styles';
+import { bosquePalette } from '../themePrimitives';
 
-/* eslint-disable import/prefer-default-export */
 export const feedbackCustomizations: Components<Theme> = {
   MuiAlert: {
     styleOverrides: {
-      root: ({ theme }) => ({
-        borderRadius: 10,
-        backgroundColor: orange[100],
-        color: (theme.vars || theme).palette.text.primary,
-        border: `1px solid ${alpha(orange[300], 0.5)}`,
+      root: {
+        borderRadius: 12,
+        fontSize: '0.875rem',
+      },
+      standardWarning: {
+        backgroundColor: bosquePalette.status.OCUPADA.bg,
+        color: bosquePalette.textPrimary,
+        border: `1px solid ${bosquePalette.border}`,
         '& .MuiAlert-icon': {
-          color: orange[500],
+          color: bosquePalette.status.OCUPADA.fg,
         },
-        ...theme.applyStyles('dark', {
-          backgroundColor: `${alpha(orange[900], 0.5)}`,
-          border: `1px solid ${alpha(orange[800], 0.5)}`,
-        }),
-      }),
+      },
+      standardInfo: {
+        backgroundColor: bosquePalette.surfaceSecondary,
+        color: bosquePalette.textPrimary,
+        border: `1px solid ${bosquePalette.border}`,
+        '& .MuiAlert-icon': {
+          color: bosquePalette.primary,
+        },
+      },
+      standardError: {
+        backgroundColor: bosquePalette.status.CERRADA.bg,
+        color: bosquePalette.status.CERRADA.fg,
+        border: `1px solid ${bosquePalette.border}`,
+        '& .MuiAlert-icon': {
+          color: bosquePalette.status.CERRADA.fg,
+        },
+      },
+      standardSuccess: {
+        backgroundColor: bosquePalette.status.DISPONIBLE.bg,
+        color: bosquePalette.status.DISPONIBLE.fg,
+        border: `1px solid ${bosquePalette.border}`,
+        '& .MuiAlert-icon': {
+          color: bosquePalette.status.DISPONIBLE.fg,
+        },
+      },
     },
   },
   MuiDialog: {
     styleOverrides: {
-      root: ({ theme }) => ({
-        '& .MuiDialog-paper': {
-          borderRadius: '10px',
-          border: '1px solid',
-          borderColor: (theme.vars || theme).palette.divider,
-        },
-      }),
+      paper: {
+        borderRadius: 20,
+        border: `1px solid ${bosquePalette.border}`,
+        boxShadow: '0px 12px 36px rgba(42, 21, 25, 0.16)',
+        backgroundColor: bosquePalette.surface,
+      },
     },
   },
   MuiLinearProgress: {
     styleOverrides: {
-      root: ({ theme }) => ({
+      root: {
         height: 8,
         borderRadius: 8,
-        backgroundColor: gray[200],
-        ...theme.applyStyles('dark', {
-          backgroundColor: gray[800],
-        }),
-      }),
+        backgroundColor: bosquePalette.border,
+      },
     },
   },
 };
