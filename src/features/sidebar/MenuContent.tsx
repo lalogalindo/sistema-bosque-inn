@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 
 import List from '@mui/material/List';
@@ -14,7 +15,7 @@ import PeopleRoundedIcon from '@mui/icons-material/PeopleRounded';
 import LogoutIcon from '@mui/icons-material/Logout';
 
 import { useLogout } from '../auth/useLogout';
-import { getCurrentUser } from '../auth/auth.store';
+import { getCurrentUser, subscribeSession } from '../auth/auth.store';
 
 type MenuItem = {
   text: string;
@@ -32,7 +33,7 @@ const mainListItems: MenuItem[] = [
 export default function MenuContent() {
   const logout = useLogout();
   const { pathname } = useLocation();
-  const user = getCurrentUser();
+  const user = useSyncExternalStore(subscribeSession, getCurrentUser, getCurrentUser);
   const isAdmin = user?.role?.toUpperCase() === 'ADMIN';
 
   const visibleItems = mainListItems.filter(item => !item.adminOnly || isAdmin);

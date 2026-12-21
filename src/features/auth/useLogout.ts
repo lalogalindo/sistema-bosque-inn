@@ -1,11 +1,11 @@
 import { useNavigate } from 'react-router-dom';
-import { clearSession } from './auth.store';
+import { signOut } from './auth.service';
 
 export function useLogout() {
   const navigate = useNavigate();
 
-  return function logout() {
-    clearSession();
+  return async function logout() {
+    await signOut();
     navigate('/login', { replace: true });
   };
 }

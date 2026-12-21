@@ -8,51 +8,68 @@ import CardActionArea from '@mui/material/CardActionArea';
 
 import type { Room } from './rooms.types';
 import type { RoomWithSession } from './api/rooms.client';
+import { formatMoneyMxn } from './utils/formatters';
 
-export default function RoomCard(props: { room: RoomWithSession; onClick: () => void }) {
-  const { room, onClick } = props;
+const FIFTEEN_MINUTES_MS = 15 * 60 * 1000;
 
-  const endsAt = room.activeSession?.endsAt
-    ? new Date(room.activeSession.endsAt).getTime()
-    : null;
+function RoomCountdown(props: {
+  endsAtMs: number;
+  folio: string;
+  roomNumber: number;
+  onExpiryWarning?: (roomNumber: number, folio: string) => void;
+}) {
+  const { endsAtMs, folio, roomNumber, onExpiryWarning } = props;
+  const warnedFolioRef = React.useRef<string | null>(null);
 
-  const folio = room.activeSession?.folio ?? null;
+  const [remainingMs, setRemainingMs] = React.useState<number>(() =>
+    Math.max(0, endsAtMs - Date.now())
+  );
 
-  const [remainingMs, setRemainingMs] = React.useState<number | null>(() => {
-    if (room.status !== 'OCUPADA' || !endsAt) return null;
-    return Math.max(0, endsAt - Date.now());
-  });
-
-  // Contador: actualiza cada 1s si está ocupada y hay fin
   React.useEffect(() => {
-    // si cambia a DISPONIBLE/POR ASEAR/CERRADA -> apaga contador
-    if (room.status !== 'OCUPADA' || !endsAt) {
-      setRemainingMs(null);
-      return;
-    }
+    const tick = () => {
+      const left = Math.max(0, endsAtMs - Date.now());
+      setRemainingMs(left);
 
-    const tick = () => setRemainingMs(Math.max(0, endsAt - Date.now()));
+      if (left > 0 && left <= FIFTEEN_MINUTES_MS && warnedFolioRef.current !== folio) {
+        warnedFolioRef.current = folio;
+        onExpiryWarning?.(roomNumber, folio);
+      }
+    };
+
     tick();
-
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, [room.status, endsAt]);
+  }, [endsAtMs, folio, roomNumber, onExpiryWarning]);
 
-  // Alert a 15 min: una sola vez por folio (persistente en localStorage)
-  React.useEffect(() => {
-    if (room.status !== 'OCUPADA' || !endsAt || !folio) return;
+  const isExpired = remainingMs === 0;
 
-    const key = `alert15_${folio}`;
-    const already = localStorage.getItem(key);
+  return (
+    <Typography
+      variant="body2"
+      sx={{ mt: 0.5, color: isExpired ? 'error.main' : 'text.primary' }}
+    >
+      {isExpired ? (
+        <strong>Tiempo vencido (00:00:00)</strong>
+      ) : (
+        <>
+          Tiempo restante: <strong>{formatRemaining(remainingMs)}</strong>
+        </>
+      )}
+    </Typography>
+  );
+}
 
-    const msLeft = endsAt - Date.now();
-    const fifteen = 15 * 60 * 1000;
+const RoomCard = React.memo(function RoomCard(props: {
+  room: RoomWithSession;
+  onClick: () => void;
+  onExpiryWarning?: (roomNumber: number, folio: string) => void;
+}) {
+  const { room, onClick, onExpiryWarning } = props;
 
-    if (!already && msLeft > 0 && msLeft <= fifteen) {
-      localStorage.setItem(key, '1');
-      alert(`Habitación ${room.number}: quedan 15 minutos (folio ${folio}).`);
-    }
-  }, [room.status, endsAt, folio, room.number, remainingMs]);
+  const endsAtMs = room.activeSession?.endsAt
+    ? new Date(room.activeSession.endsAt).getTime()
+    : null;
+  const folio = room.activeSession?.folio ?? null;
 
   return (
     <Card variant="outlined" sx={{ borderRadius: 3 }}>
@@ -67,7 +84,7 @@ export default function RoomCard(props: { room: RoomWithSession; onClick: () => 
           </Box>
 
           <Typography variant="h4" fontWeight={800} sx={{ mt: 2 }}>
-            ${room.cost.toLocaleString('es-MX')}
+            {formatMoneyMxn(room.cost)}
           </Typography>
 
           {room.status === 'OCUPADA' && folio && (
@@ -76,16 +93,21 @@ export default function RoomCard(props: { room: RoomWithSession; onClick: () => 
             </Typography>
           )}
 
-          {room.status === 'OCUPADA' && remainingMs !== null && (
-            <Typography variant="body2" sx={{ mt: 0.5 }}>
-              Tiempo restante: <strong>{formatRemaining(remainingMs)}</strong>
-            </Typography>
+          {room.status === 'OCUPADA' && endsAtMs !== null && folio && (
+            <RoomCountdown
+              endsAtMs={endsAtMs}
+              folio={folio}
+              roomNumber={room.number}
+              onExpiryWarning={onExpiryWarning}
+            />
           )}
         </CardContent>
       </CardActionArea>
     </Card>
   );
-}
+});
+
+export default RoomCard;
 
 function statusColor(
   status: Room['status']
@@ -106,14 +128,9 @@ function statusColor(
 
 function formatRemaining(ms: number) {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
-
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
 
-  const hh = String(h).padStart(2, '0');
-  const mm = String(m).padStart(2, '0');
-  const ss = String(s).padStart(2, '0');
-
-  return `${hh}:${mm}:${ss}`;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }

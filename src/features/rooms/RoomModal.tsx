@@ -12,15 +12,15 @@ import FormLabel from '@mui/material/FormLabel';
 import RadioGroup from '@mui/material/RadioGroup';
 import FormControlLabel from '@mui/material/FormControlLabel';
 import Radio from '@mui/material/Radio';
-import MenuItem from '@mui/material/MenuItem';
 import TextField from '@mui/material/TextField';
 import Divider from '@mui/material/Divider';
 import Box from '@mui/material/Box';
 import CircularProgress from '@mui/material/CircularProgress';
 
-import type { EntryType, TimeOption } from './rooms.api.types';
+import { ApiError, createIdempotencyKey } from '../../api/httpClient';
+import { getCurrentUser } from '../auth/auth.store';
+import type { EntryType, Ticket, TimeOption } from './rooms.api.types';
 import type { RoomWithSession } from './api/rooms.client';
-
 import {
   createTicket,
   getActiveTicketForRoom,
@@ -29,78 +29,178 @@ import {
   sellGeneralExtraForRoom,
   saveVehicleForRoom,
 } from './services/tickets.service';
-
-import { updateRoomStatus } from './services/rooms.service';
-import { getRentalTimeOptions, getExtendTimeOptions } from './services/config.service';
-
+import { getRoomVehicle, updateRoomStatus } from './services/rooms.service';
+import { getConfig } from './services/config.service';
 import { readPlateFromImageDataUrl } from './plateOcr';
+import TimeDurationSelector from './TimeDurationSelector';
+import RoomPriceDialog from './RoomPriceDialog';
+import {
+  calculateExtensionPreview,
+  formatMoneyMxn,
+  pickDefaultMinutesByValue,
+} from './utils/formatters';
+
+const DEFAULT_RENTAL_MINUTES = 240;
+const DEFAULT_EXTEND_MINUTES = 120;
 
 export default function RoomModal(props: {
   open: boolean;
   room: RoomWithSession;
   onClose: () => void;
-  onAfterChange: (action?: { goToPrintFolio?: string }) => void;
+  onAfterChange: (action?: { goToPrintFolio?: string }) => Promise<void> | void;
 }) {
   const { open, room, onClose, onAfterChange } = props;
+  const user = getCurrentUser();
+  const isAdmin = user?.role === 'ADMIN';
 
+  // Config state (single getConfig call per modal opening)
   const [rentalOptions, setRentalOptions] = React.useState<TimeOption[]>([]);
   const [extendOptions, setExtendOptions] = React.useState<TimeOption[]>([]);
+  const [timezone, setTimezone] = React.useState<string>('America/Mexico_City');
+  const [configLoading, setConfigLoading] = React.useState(false);
+  const [configError, setConfigError] = React.useState<string | null>(null);
+  const [configRetryNonce, setConfigRetryNonce] = React.useState(0);
 
-  const [minutes, setMinutes] = React.useState<number>(240);
+  // User selections (preserved across background room refreshes)
+  const [minutes, setMinutes] = React.useState<number | null>(null);
+  const [minutesTouched, setMinutesTouched] = React.useState(false);
   const [entryType, setEntryType] = React.useState<EntryType>('CAR');
 
-  const [minutesToAdd, setMinutesToAdd] = React.useState<number>(120);
+  const [minutesToAdd, setMinutesToAdd] = React.useState<number | null>(null);
+  const [extendTouched, setExtendTouched] = React.useState(false);
 
-  // venta abierta
+  // Open sale
   const [saleDesc, setSaleDesc] = React.useState('');
-  const [saleAmount, setSaleAmount] = React.useState<number>(50);
+  const [saleAmount, setSaleAmount] = React.useState<string>('50');
 
-  // placas
-  const [vehiclePhoto, setVehiclePhoto] = React.useState<string>(''); // dataURL
+  // Vehicle & OCR
+  const [vehiclePhoto, setVehiclePhoto] = React.useState<string>('');
   const [plate, setPlate] = React.useState<string>('');
   const [readingPlate, setReadingPlate] = React.useState(false);
+  const [plateEditedManually, setPlateEditedManually] = React.useState(false);
 
+  // Partial completion when ticket succeeded but vehicle upload failed
+  const [partialTicket, setPartialTicket] = React.useState<Ticket | null>(null);
+
+  // Price editor (ADMIN only)
+  const [priceDialogOpen, setPriceDialogOpen] = React.useState(false);
+
+  // Operation state & double-submit protection
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const submittingRef = React.useRef(false);
+  const ocrSeqRef = React.useRef(0);
+  const ticketIdemKeyRef = React.useRef<string>(createIdempotencyKey('ticket'));
 
-  const isDisponible = room.status === 'DISPONIBLE';
-  const isOcupada = room.status === 'OCUPADA';
+  const isDisponible = room.status === 'DISPONIBLE' && !partialTicket;
+  const isOcupada = room.status === 'OCUPADA' && !partialTicket;
 
+  // Reset form state ONLY when opening modal or switching to a different room
   React.useEffect(() => {
     if (!open) return;
 
-    (async () => {
-      try {
-        const [r, e] = await Promise.all([getRentalTimeOptions(), getExtendTimeOptions()]);
-        setRentalOptions(r);
-        setExtendOptions(e);
-
-        setMinutes(r[1]?.minutes ?? r[0]?.minutes ?? 240);
-        setMinutesToAdd(e[2]?.minutes ?? e[0]?.minutes ?? 120);
-      } catch {
-        // dejamos defaults
-      }
-    })();
+    ocrSeqRef.current += 1;
+    submittingRef.current = false;
+    ticketIdemKeyRef.current = createIdempotencyKey('ticket');
 
     setError(null);
     setLoading(false);
+    setPartialTicket(null);
     setEntryType('CAR');
-
+    setMinutes(null);
+    setMinutesTouched(false);
+    setMinutesToAdd(null);
+    setExtendTouched(false);
     setSaleDesc('');
-    setSaleAmount(50);
-
-    // si ya hay vehículo guardado (ocupada), lo precargamos para ver/retomar
-    const existingVehicle = room.activeSession?.vehicle;
-    setVehiclePhoto(existingVehicle?.photoDataUrl ?? '');
-    setPlate(existingVehicle?.plate ?? '');
+    setSaleAmount('50');
+    setPlateEditedManually(false);
     setReadingPlate(false);
+
+    const existingVehicle = room.activeSession?.vehicle;
+    setPlate(existingVehicle?.plate ?? '');
+    setVehiclePhoto(existingVehicle?.photoDataUrl ?? '');
   }, [open, room.id]);
+
+  // Fetch vehicle photo lazily only for occupied rooms that have a stored photo
+  React.useEffect(() => {
+    if (!open || room.status !== 'OCUPADA' || !room.activeSession?.vehicle?.hasPhoto) {
+      return;
+    }
+    const controller = new AbortController();
+    getRoomVehicle(room.id, controller.signal)
+      .then((v) => {
+        if (!v || controller.signal.aborted) return;
+        setVehiclePhoto((prev) => prev || v.photoDataUrl || '');
+        setPlate((prev) => prev || v.plate || '');
+      })
+      .catch(() => {
+        // Non-blocking: plate metadata is still shown
+      });
+    return () => controller.abort();
+  }, [open, room.id, room.status, room.activeSession?.folio, room.activeSession?.vehicle?.hasPhoto]);
+
+  // Single getConfig() request per modal opening / retry, safe against stale responses
+  React.useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    setConfigLoading(true);
+    setConfigError(null);
+
+    getConfig(controller.signal)
+      .then((cfg) => {
+        if (controller.signal.aborted) return;
+        const rOpts = Array.isArray(cfg.rentalTimeOptions) ? cfg.rentalTimeOptions : [];
+        const eOpts = Array.isArray(cfg.extendTimeOptions) ? cfg.extendTimeOptions : [];
+        setRentalOptions(rOpts);
+        setExtendOptions(eOpts);
+        if (cfg.timezone) setTimezone(cfg.timezone);
+
+        setMinutes((prev) => {
+          if (minutesTouched && prev !== null && rOpts.some((o) => o.minutes === prev)) {
+            return prev;
+          }
+          return pickDefaultMinutesByValue(rOpts, DEFAULT_RENTAL_MINUTES);
+        });
+
+        setMinutesToAdd((prev) => {
+          if (extendTouched && prev !== null && eOpts.some((o) => o.minutes === prev)) {
+            return prev;
+          }
+          return pickDefaultMinutesByValue(eOpts, DEFAULT_EXTEND_MINUTES);
+        });
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setRentalOptions([]);
+        setExtendOptions([]);
+        setMinutes(null);
+        setMinutesToAdd(null);
+        setConfigError(
+          err instanceof Error
+            ? err.message
+            : 'No se pudo cargar la configuración de tiempos.'
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setConfigLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, room.id, configRetryNonce]);
+
+  // Reset ticket idempotency key when user changes selection parameters
+  React.useEffect(() => {
+    ticketIdemKeyRef.current = createIdempotencyKey('ticket');
+  }, [room.id, minutes, entryType]);
 
   function fileToDataUrl(file: File): Promise<string> {
     return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(String(r.result));
-      r.onerror = reject;
+      r.onerror = () => reject(new Error('No se pudo leer el archivo de imagen.'));
       r.readAsDataURL(file);
     });
   }
@@ -108,497 +208,686 @@ export default function RoomModal(props: {
   async function handleVehiclePhotoChange(file?: File) {
     if (!file) return;
     setError(null);
+    const seq = ++ocrSeqRef.current;
 
     try {
       const dataUrl = await fileToDataUrl(file);
+      if (ocrSeqRef.current !== seq) return;
       setVehiclePhoto(dataUrl);
+      setPlateEditedManually(false);
 
-      // OCR automático
       setReadingPlate(true);
-      const p = await readPlateFromImageDataUrl(dataUrl);
-      setPlate(p);
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo procesar la foto');
+      const detected = await readPlateFromImageDataUrl(dataUrl);
+      if (ocrSeqRef.current !== seq) return;
+      if (detected) {
+        setPlate((prev) => (plateEditedManually && prev.trim() ? prev : detected));
+      }
+    } catch (e: unknown) {
+      if (ocrSeqRef.current === seq) {
+        setError(e instanceof Error ? e.message : 'No se pudo procesar la foto.');
+      }
     } finally {
-      setReadingPlate(false);
+      if (ocrSeqRef.current === seq) {
+        setReadingPlate(false);
+      }
     }
   }
 
   async function handleReadPlateAgain() {
     if (!vehiclePhoto) return;
     setError(null);
+    const seq = ++ocrSeqRef.current;
     setReadingPlate(true);
     try {
-      const p = await readPlateFromImageDataUrl(vehiclePhoto);
-      setPlate(p);
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo leer la placa');
+      const detected = await readPlateFromImageDataUrl(vehiclePhoto);
+      if (ocrSeqRef.current !== seq) return;
+      if (detected) {
+        setPlate(detected);
+        setPlateEditedManually(false);
+      }
+    } catch (e: unknown) {
+      if (ocrSeqRef.current === seq) {
+        setError(e instanceof Error ? e.message : 'No se pudo leer la placa.');
+      }
     } finally {
-      setReadingPlate(false);
+      if (ocrSeqRef.current === seq) {
+        setReadingPlate(false);
+      }
     }
   }
 
-  async function handleSaveVehicleNow() {
-    setError(null);
+  async function handleConflictRefresh(err: unknown) {
+    if (err instanceof ApiError && err.status === 409) {
+      await onAfterChange();
+    }
+  }
+
+  async function runExclusive(fn: () => Promise<void>) {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
+    setError(null);
     try {
-      if (!vehiclePhoto) throw new Error('Toma una foto primero');
-      if (!plate.trim()) throw new Error('Placa requerida');
+      await fn();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Error al procesar la operación.');
+      await handleConflictRefresh(e);
+    } finally {
+      submittingRef.current = false;
+      setLoading(false);
+    }
+  }
+
+  const isRentalConfigValid =
+    !configLoading &&
+    !configError &&
+    minutes !== null &&
+    rentalOptions.some((o) => o.minutes === minutes);
+
+  const isExtendConfigValid =
+    !configLoading &&
+    !configError &&
+    minutesToAdd !== null &&
+    extendOptions.some((o) => o.minutes === minutesToAdd);
+
+  async function handleGenerate() {
+    if (!isRentalConfigValid || minutes === null) {
+      setError('Selecciona una duración válida antes de generar el ticket.');
+      return;
+    }
+
+    await runExclusive(async () => {
+      const ticket = await createTicket(
+        { roomId: room.id, minutes, entryType },
+        ticketIdemKeyRef.current
+      );
+
+      // If CAR with captured photo/plate, attach vehicle independently so failure never duplicates ticket
+      if (entryType === 'CAR' && vehiclePhoto && plate.trim()) {
+        try {
+          await saveVehicleForRoom({
+            roomId: room.id,
+            plate: plate.trim(),
+            photoDataUrl: vehiclePhoto,
+            expectedFolio: ticket.folio,
+          });
+        } catch (vehErr: unknown) {
+          // Partial completion: ticket IS issued, preserve folio & allow independent retry/print
+          setPartialTicket(ticket);
+          await onAfterChange();
+          setError(
+            `Ticket emitido con folio ${ticket.folio}, pero no se pudo registrar el vehículo: ${
+              vehErr instanceof Error ? vehErr.message : 'Error de carga'
+            }. Puedes reintentar el registro del vehículo o imprimir el ticket.`
+          );
+          return;
+        }
+      }
+
+      await onAfterChange({ goToPrintFolio: ticket.folio });
+      onClose();
+    });
+  }
+
+  async function handleRetryVehicleForPartialTicket() {
+    if (!partialTicket) return;
+    await runExclusive(async () => {
+      if (!vehiclePhoto) throw new Error('Toma o selecciona una foto primero.');
+      if (!plate.trim()) throw new Error('Placa requerida.');
 
       await saveVehicleForRoom({
         roomId: room.id,
         plate: plate.trim(),
         photoDataUrl: vehiclePhoto,
+        expectedFolio: partialTicket.folio,
       });
 
-      onAfterChange();
+      const folio = partialTicket.folio;
+      setPartialTicket(null);
+      await onAfterChange({ goToPrintFolio: folio });
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo guardar la placa/foto');
-    } finally {
-      setLoading(false);
-    }
+    });
   }
 
-  async function handleGenerate() {
-    setError(null);
-    setLoading(true);
-    try {
-      const ticket = await createTicket({
+  async function handleSaveVehicleNow() {
+    await runExclusive(async () => {
+      if (!vehiclePhoto) throw new Error('Toma una foto primero.');
+      if (!plate.trim()) throw new Error('Placa requerida.');
+
+      await saveVehicleForRoom({
         roomId: room.id,
-        minutes,
-        entryType,
+        plate: plate.trim(),
+        photoDataUrl: vehiclePhoto,
+        expectedSessionId: room.activeSession?.sessionId,
+        expectedFolio: room.activeSession?.folio,
       });
 
-      // Si es con coche y ya capturaron algo, lo guardamos ligado al folio/sesión
-      if (entryType === 'CAR' && vehiclePhoto && plate.trim()) {
-        await saveVehicleForRoom({
-          roomId: room.id,
-          plate: plate.trim(),
-          photoDataUrl: vehiclePhoto,
-        });
-      }
-
-      onAfterChange({ goToPrintFolio: ticket.folio });
+      await onAfterChange();
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo generar el ticket.');
-    } finally {
-      setLoading(false);
-    }
+    });
   }
 
   async function handleReprint() {
-    setError(null);
-    setLoading(true);
-    try {
+    await runExclusive(async () => {
       const ticket = await getActiveTicketForRoom(room.id);
       if (!ticket) throw new Error('No hay ticket activo para esta habitación.');
 
-      await logReprint(room.id);
-      onAfterChange({ goToPrintFolio: ticket.folio });
+      await logReprint(room.id, ticket.folio);
+      await onAfterChange({ goToPrintFolio: ticket.folio });
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo reimprimir.');
-    } finally {
-      setLoading(false);
-    }
+    });
   }
 
   async function handleExtendTime() {
-    setError(null);
-    setLoading(true);
-    try {
-      await extendTimeForRoom({ roomId: room.id, minutesToAdd });
-      onAfterChange();
-      onClose();
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo agregar tiempo.');
-    } finally {
-      setLoading(false);
+    if (!isExtendConfigValid || minutesToAdd === null) {
+      setError('Selecciona un tiempo de extensión válido.');
+      return;
     }
+    await runExclusive(async () => {
+      await extendTimeForRoom({
+        roomId: room.id,
+        minutesToAdd,
+        expectedSessionId: room.activeSession?.sessionId,
+        expectedFolio: room.activeSession?.folio,
+      });
+      await onAfterChange();
+      onClose();
+    });
   }
 
   async function handleGeneralSale() {
-    setError(null);
-    setLoading(true);
-    try {
+    const parsedAmount = Number(saleAmount);
+    if (!saleDesc.trim()) {
+      setError('Ingresa la descripción de la venta.');
+      return;
+    }
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      setError('Ingresa un monto mayor a $0.00 MXN.');
+      return;
+    }
+    await runExclusive(async () => {
       await sellGeneralExtraForRoom({
         roomId: room.id,
-        description: saleDesc,
-        amount: Number(saleAmount),
+        description: saleDesc.trim(),
+        amount: parsedAmount,
+        expectedSessionId: room.activeSession?.sessionId,
+        expectedFolio: room.activeSession?.folio,
       });
-      onAfterChange();
+      await onAfterChange();
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo registrar la venta.');
-    } finally {
-      setLoading(false);
-    }
+    });
   }
 
   async function setStatus(status: RoomWithSession['status']) {
-    setError(null);
-    setLoading(true);
-    try {
-      await updateRoomStatus(room.id, status);
-      onAfterChange();
+    await runExclusive(async () => {
+      await updateRoomStatus(room.id, status, {
+        expectedSessionId: room.activeSession?.sessionId,
+        expectedFolio: room.activeSession?.folio,
+      });
+      await onAfterChange();
       onClose();
-    } catch (e: any) {
-      setError(e?.message ?? 'No se pudo actualizar el estado.');
-    } finally {
-      setLoading(false);
-    }
+    });
   }
 
+  const estimatedInitialCheckout = React.useMemo(() => {
+    if (minutes === null) return null;
+    return new Date(Date.now() + minutes * 60_000);
+  }, [minutes]);
+
+  const estimatedExtendCheckout = React.useMemo(() => {
+    if (minutesToAdd === null || !room.activeSession?.endsAt) return null;
+    return new Date(new Date(room.activeSession.endsAt).getTime() + minutesToAdd * 60_000);
+  }, [minutesToAdd, room.activeSession?.endsAt]);
+
+  const extendExpectedCharge = React.useMemo(() => {
+    if (minutesToAdd === null || !room.activeSession) return null;
+    return calculateExtensionPreview(
+      room.activeSession.baseCost,
+      minutesToAdd,
+      room.activeSession.minutesInitial
+    );
+  }, [minutesToAdd, room.activeSession]);
+
   return (
-    <Dialog open={open} onClose={loading ? undefined : onClose} fullWidth maxWidth="sm">
-      <DialogTitle>
-        Habitación {room.number} — {room.status}
-      </DialogTitle>
-
-      <DialogContent dividers>
-        <Stack spacing={2}>
-          {error && <Alert severity="error">{error}</Alert>}
-
-          <Typography variant="body2" color="text.secondary">
-            Costo base: <strong>${room.cost.toLocaleString('es-MX')}</strong>
-          </Typography>
-
-          {isOcupada && room.activeSession && (
-            <Alert severity="info">
-              <div>
-                Folio: <strong>{room.activeSession.folio}</strong>
-              </div>
-              <div>
-                Total acumulado:{' '}
-                <strong>${(room.activeSession.totalCost ?? 0).toLocaleString('es-MX')}</strong>
-              </div>
-              <div>
-                Tiempo extra:{' '}
-                <strong>${(room.activeSession.timeExtraCost ?? 0).toLocaleString('es-MX')}</strong>
-              </div>
-              <div>
-                Ventas/extras:{' '}
-                <strong>${(room.activeSession.extrasCost ?? 0).toLocaleString('es-MX')}</strong>
-              </div>
-            </Alert>
-          )}
-
-          {isDisponible && (
-            <>
-              <Divider />
-              <Typography fontWeight={700}>Generar ticket</Typography>
-
-              <TextField
-                select
-                label="Tiempo"
-                value={minutes}
-                onChange={(e) => setMinutes(Number(e.target.value))}
-                fullWidth
+    <>
+      <Dialog open={open} onClose={loading ? undefined : onClose} fullWidth maxWidth="sm">
+        <DialogTitle>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+            <span>
+              Habitación {room.number} — {partialTicket ? 'OCUPADA' : room.status}
+            </span>
+            {isAdmin && (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => setPriceDialogOpen(true)}
+                disabled={loading}
               >
-                {(rentalOptions.length
-                  ? rentalOptions
-                  : [{ id: '4h', label: '4 horas', minutes: 240 }]
-                ).map((opt) => (
-                  <MenuItem key={opt.id} value={opt.minutes}>
-                    {opt.label}
-                  </MenuItem>
-                ))}
-              </TextField>
+                Editar precio
+              </Button>
+            )}
+          </Stack>
+        </DialogTitle>
 
-              <FormControl>
-                <FormLabel>Entrada</FormLabel>
-                <RadioGroup
-                  row
-                  value={entryType}
-                  onChange={(e) => setEntryType(e.target.value as EntryType)}
-                >
-                  <FormControlLabel value="CAR" control={<Radio />} label="En coche" />
-                  <FormControlLabel value="WALKIN" control={<Radio />} label="Caminando" />
-                </RadioGroup>
-              </FormControl>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            {error && (
+              <Alert severity={partialTicket ? 'warning' : 'error'}>{error}</Alert>
+            )}
 
-              {/* Placas sólo si es coche */}
-              {entryType === 'CAR' && (
-                <>
-                  <Divider />
-                  <Typography fontWeight={700}>Placas (coche)</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Costo base actual: <strong>{formatMoneyMxn(room.cost)} MXN</strong>
+            </Typography>
 
+            {/* Partial completion recovery UI */}
+            {partialTicket && (
+              <>
+                <Alert severity="info">
+                  <div>
+                    Folio emitido: <strong>{partialTicket.folio}</strong>
+                  </div>
+                  <div>
+                    Total registrado:{' '}
+                    <strong>{formatMoneyMxn(partialTicket.totalCost)} MXN</strong>
+                  </div>
+                </Alert>
+
+                <TextField
+                  label="Placa del vehículo"
+                  value={plate}
+                  onChange={(e) => {
+                    setPlateEditedManually(true);
+                    setPlate(e.target.value.toUpperCase());
+                  }}
+                  fullWidth
+                />
+
+                <Stack direction="row" spacing={1} flexWrap="wrap">
                   <Button
-                    variant="outlined"
-                    component="label"
+                    variant="contained"
+                    onClick={handleRetryVehicleForPartialTicket}
                     disabled={loading || readingPlate}
                   >
-                    Tomar foto de placas
-                    <input
-                      hidden
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        e.currentTarget.value = '';
-                        await handleVehiclePhotoChange(f);
-                      }}
-                    />
+                    Reintentar registro de vehículo
                   </Button>
-
-                  {vehiclePhoto && (
-                    <Box sx={{ mt: 1 }}>
-                      <img
-                        src={vehiclePhoto}
-                        alt="Foto de placas"
-                        style={{
-                          width: '100%',
-                          borderRadius: 12,
-                          border: '1px solid rgba(0,0,0,0.12)',
-                        }}
-                      />
-
-                      <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
-                        <Button
-                          variant="outlined"
-                          component="label"
-                          disabled={loading || readingPlate}
-                        >
-                          Volver a tomar
-                          <input
-                            hidden
-                            type="file"
-                            accept="image/*"
-                            capture="environment"
-                            onChange={async (e) => {
-                              const f = e.target.files?.[0];
-                              e.currentTarget.value = '';
-                              await handleVehiclePhotoChange(f);
-                            }}
-                          />
-                        </Button>
-
-                        <Button
-                          variant="outlined"
-                          disabled={!vehiclePhoto || loading || readingPlate}
-                          onClick={handleReadPlateAgain}
-                        >
-                          Leer placa
-                        </Button>
-
-                        {readingPlate && <CircularProgress size={18} />}
-                      </Stack>
-                    </Box>
-                  )}
-
-                  <TextField
-                    label="Placa detectada"
-                    value={plate}
-                    onChange={(e) => setPlate(e.target.value.toUpperCase())}
-                    fullWidth
-                    helperText={
-                      readingPlate
-                        ? 'Leyendo placa...'
-                        : 'Puedes corregirla manualmente si hace falta'
-                    }
-                  />
-                </>
-              )}
-
-              <Alert severity="info">
-                Al generar el ticket, la habitación cambiará a <strong>OCUPADA</strong>.
-              </Alert>
-            </>
-          )}
-
-          {isOcupada && (
-            <>
-              <Divider />
-              <Typography fontWeight={700}>Acciones</Typography>
-
-              <Stack direction="row" spacing={1} flexWrap="wrap">
-                <Button variant="outlined" onClick={handleReprint} disabled={loading}>
-                  Reimprimir ticket
-                </Button>
-              </Stack>
-
-              <Divider />
-              <Typography fontWeight={700}>Agregar tiempo</Typography>
-
-              <TextField
-                select
-                label="Tiempo a agregar"
-                value={minutesToAdd}
-                onChange={(e) => setMinutesToAdd(Number(e.target.value))}
-                fullWidth
-              >
-                {(extendOptions.length
-                  ? extendOptions
-                  : [{ id: '120m', label: '120 min', minutes: 120 }]
-                ).map((opt) => (
-                  <MenuItem key={opt.id} value={opt.minutes}>
-                    {opt.label}
-                  </MenuItem>
-                ))}
-              </TextField>
-
-              <Button variant="contained" onClick={handleExtendTime} disabled={loading}>
-                Agregar tiempo (cobra)
-              </Button>
-
-              <Divider />
-              <Typography fontWeight={700}>Venta general</Typography>
-
-              <TextField
-                label="¿Qué se vendió?"
-                value={saleDesc}
-                onChange={(e) => setSaleDesc(e.target.value)}
-                fullWidth
-                placeholder="Ej. 2 refrescos y papas, comida, etc..."
-              />
-
-              <TextField
-                label="¿Cuánto se cobró?"
-                type="number"
-                value={saleAmount}
-                onChange={(e) => setSaleAmount(Number(e.target.value))}
-                inputProps={{ min: 1, step: 1 }}
-                fullWidth
-              />
-
-              <Button variant="contained" onClick={handleGeneralSale} disabled={loading}>
-                Registrar venta (cobra)
-              </Button>
-
-              <Divider />
-              <Typography fontWeight={700}>Placas (coche)</Typography>
-
-              <Button
-                variant="outlined"
-                component="label"
-                disabled={loading || readingPlate}
-              >
-                Tomar / cambiar foto
-                <input
-                  hidden
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  onChange={async (e) => {
-                    const f = e.target.files?.[0];
-                    e.currentTarget.value = '';
-                    await handleVehiclePhotoChange(f);
-                  }}
-                />
-              </Button>
-
-              {vehiclePhoto && (
-                <Box sx={{ mt: 1 }}>
-                  <img
-                    src={vehiclePhoto}
-                    alt="Foto de placas"
-                    style={{
-                      width: '100%',
-                      borderRadius: 12,
-                      border: '1px solid rgba(0,0,0,0.12)',
+                  <Button
+                    variant="outlined"
+                    onClick={() => {
+                      const f = partialTicket.folio;
+                      onAfterChange({ goToPrintFolio: f });
+                      onClose();
                     }}
-                  />
+                    disabled={loading}
+                  >
+                    Imprimir ticket ({partialTicket.folio})
+                  </Button>
+                </Stack>
+              </>
+            )}
 
-                  <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+            {isOcupada && room.activeSession && (
+              <Alert severity="info">
+                <div>
+                  Folio: <strong>{room.activeSession.folio}</strong>
+                </div>
+                <div>
+                  Total acumulado:{' '}
+                  <strong>{formatMoneyMxn(room.activeSession.totalCost)} MXN</strong>
+                </div>
+                <div>
+                  Tiempo extra:{' '}
+                  <strong>{formatMoneyMxn(room.activeSession.timeExtraCost)} MXN</strong>
+                </div>
+                <div>
+                  Ventas/extras:{' '}
+                  <strong>{formatMoneyMxn(room.activeSession.extrasCost)} MXN</strong>
+                </div>
+              </Alert>
+            )}
+
+            {isDisponible && (
+              <>
+                <Divider />
+                <Typography fontWeight={700}>Generar ticket</Typography>
+
+                <FormControl>
+                  <FormLabel>Tipo de entrada</FormLabel>
+                  <RadioGroup
+                    row
+                    value={entryType}
+                    onChange={(e) => setEntryType(e.target.value as EntryType)}
+                  >
+                    <FormControlLabel value="CAR" control={<Radio />} label="En coche" />
+                    <FormControlLabel value="WALKIN" control={<Radio />} label="Caminando" />
+                  </RadioGroup>
+                </FormControl>
+
+                <TimeDurationSelector
+                  label="Tiempo de renta"
+                  options={rentalOptions}
+                  selectedMinutes={minutes}
+                  onSelect={(val) => {
+                    setMinutesTouched(true);
+                    setMinutes(val);
+                  }}
+                  loading={configLoading}
+                  error={configError}
+                  onRetry={() => setConfigRetryNonce((n) => n + 1)}
+                  disabled={loading}
+                  roomNumber={room.number}
+                  basePrice={room.cost}
+                  expectedCharge={minutes !== null ? room.cost : null}
+                  estimatedCheckoutAt={estimatedInitialCheckout}
+                  entryType={entryType}
+                  timezone={timezone}
+                />
+
+                {entryType === 'CAR' && (
+                  <>
+                    <Divider />
+                    <Typography fontWeight={700}>Placas (coche)</Typography>
+
                     <Button
                       variant="outlined"
-                      disabled={!vehiclePhoto || loading || readingPlate}
-                      onClick={handleReadPlateAgain}
+                      component="label"
+                      disabled={loading || readingPlate}
                     >
-                      Leer placa
+                      Tomar foto de placas
+                      <input
+                        hidden
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        capture="environment"
+                        onChange={async (e) => {
+                          const f = e.target.files?.[0];
+                          e.currentTarget.value = '';
+                          await handleVehiclePhotoChange(f);
+                        }}
+                      />
                     </Button>
-                    {readingPlate && <CircularProgress size={18} />}
-                  </Stack>
-                </Box>
-              )}
 
-              <TextField
-                label="Placa"
-                value={plate}
-                onChange={(e) => setPlate(e.target.value.toUpperCase())}
-                fullWidth
-              />
+                    {vehiclePhoto && (
+                      <Box sx={{ mt: 1 }}>
+                        <img
+                          src={vehiclePhoto}
+                          alt="Foto de placas"
+                          style={{
+                            width: '100%',
+                            borderRadius: 12,
+                            border: '1px solid rgba(0,0,0,0.12)',
+                          }}
+                        />
 
-              <Button
-                variant="contained"
-                onClick={handleSaveVehicleNow}
-                disabled={loading || readingPlate}
-              >
-                Guardar placa y foto
-              </Button>
+                        <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+                          <Button
+                            variant="outlined"
+                            component="label"
+                            disabled={loading || readingPlate}
+                          >
+                            Volver a tomar
+                            <input
+                              hidden
+                              type="file"
+                              accept="image/jpeg,image/png,image/webp"
+                              capture="environment"
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                e.currentTarget.value = '';
+                                await handleVehiclePhotoChange(f);
+                              }}
+                            />
+                          </Button>
 
-              <Divider />
-              <Typography fontWeight={700}>Cambiar estado</Typography>
+                          <Button
+                            variant="outlined"
+                            disabled={!vehiclePhoto || loading || readingPlate}
+                            onClick={handleReadPlateAgain}
+                          >
+                            Leer placa
+                          </Button>
 
-              <Stack direction="row" spacing={1} flexWrap="wrap">
+                          {readingPlate && <CircularProgress size={18} />}
+                        </Stack>
+                      </Box>
+                    )}
+
+                    <TextField
+                      label="Placa detectada"
+                      value={plate}
+                      onChange={(e) => {
+                        setPlateEditedManually(true);
+                        setPlate(e.target.value.toUpperCase());
+                      }}
+                      fullWidth
+                      helperText={
+                        readingPlate
+                          ? 'Leyendo placa...'
+                          : 'Puedes corregirla manualmente si hace falta'
+                      }
+                    />
+                  </>
+                )}
+
+                <Alert severity="info">
+                  Al generar el ticket, la habitación cambiará a <strong>OCUPADA</strong>.
+                </Alert>
+              </>
+            )}
+
+            {isOcupada && (
+              <>
+                <Divider />
+                <Typography fontWeight={700}>Acciones</Typography>
+
+                <Stack direction="row" spacing={1} flexWrap="wrap">
+                  <Button variant="outlined" onClick={handleReprint} disabled={loading}>
+                    Reimprimir ticket
+                  </Button>
+                </Stack>
+
+                <Divider />
+                <TimeDurationSelector
+                  label="Agregar tiempo"
+                  options={extendOptions}
+                  selectedMinutes={minutesToAdd}
+                  onSelect={(val) => {
+                    setExtendTouched(true);
+                    setMinutesToAdd(val);
+                  }}
+                  loading={configLoading}
+                  error={configError}
+                  onRetry={() => setConfigRetryNonce((n) => n + 1)}
+                  disabled={loading}
+                  roomNumber={room.number}
+                  basePrice={room.activeSession?.baseCost ?? room.cost}
+                  expectedCharge={extendExpectedCharge}
+                  estimatedCheckoutAt={estimatedExtendCheckout}
+                  entryType={room.activeSession?.entryType}
+                  timezone={timezone}
+                />
+
+                <Button
+                  variant="contained"
+                  onClick={handleExtendTime}
+                  disabled={loading || !isExtendConfigValid}
+                >
+                  Agregar tiempo (cobra)
+                </Button>
+
+                <Divider />
+                <Typography fontWeight={700}>Venta general</Typography>
+
+                <TextField
+                  label="¿Qué se vendió?"
+                  value={saleDesc}
+                  onChange={(e) => setSaleDesc(e.target.value)}
+                  fullWidth
+                  placeholder="Ej. 2 refrescos y papas, comida, etc..."
+                />
+
+                <TextField
+                  label="¿Cuánto se cobró? (MXN)"
+                  type="number"
+                  value={saleAmount}
+                  onChange={(e) => setSaleAmount(e.target.value)}
+                  slotProps={{ htmlInput: { min: 0.5, step: 0.5 } }}
+                  fullWidth
+                />
+
+                <Button variant="contained" onClick={handleGeneralSale} disabled={loading}>
+                  Registrar venta (cobra)
+                </Button>
+
+                <Divider />
+                <Typography fontWeight={700}>Placas (coche)</Typography>
+
                 <Button
                   variant="outlined"
-                  color="warning"
-                  onClick={() => setStatus('POR ASEAR')}
-                  disabled={loading}
+                  component="label"
+                  disabled={loading || readingPlate}
                 >
-                  Marcar POR ASEAR
+                  Tomar / cambiar foto
+                  <input
+                    hidden
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    capture="environment"
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      e.currentTarget.value = '';
+                      await handleVehiclePhotoChange(f);
+                    }}
+                  />
                 </Button>
+
+                {vehiclePhoto && (
+                  <Box sx={{ mt: 1 }}>
+                    <img
+                      src={vehiclePhoto}
+                      alt="Foto de placas"
+                      style={{
+                        width: '100%',
+                        borderRadius: 12,
+                        border: '1px solid rgba(0,0,0,0.12)',
+                      }}
+                    />
+
+                    <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+                      <Button
+                        variant="outlined"
+                        disabled={!vehiclePhoto || loading || readingPlate}
+                        onClick={handleReadPlateAgain}
+                      >
+                        Leer placa
+                      </Button>
+                      {readingPlate && <CircularProgress size={18} />}
+                    </Stack>
+                  </Box>
+                )}
+
+                <TextField
+                  label="Placa"
+                  value={plate}
+                  onChange={(e) => {
+                    setPlateEditedManually(true);
+                    setPlate(e.target.value.toUpperCase());
+                  }}
+                  fullWidth
+                />
+
                 <Button
-                  variant="outlined"
-                  color="success"
-                  onClick={() => setStatus('DISPONIBLE')}
-                  disabled={loading}
+                  variant="contained"
+                  onClick={handleSaveVehicleNow}
+                  disabled={loading || readingPlate}
                 >
-                  Liberar (DISPONIBLE)
+                  Guardar placa y foto
                 </Button>
-                <Button
-                  variant="outlined"
-                  color="error"
-                  onClick={() => setStatus('CERRADA')}
-                  disabled={loading}
-                >
-                  CERRADA
-                </Button>
-              </Stack>
-            </>
-          )}
 
-          {!isDisponible && !isOcupada && (
-            <>
-              <Divider />
-              <Typography fontWeight={700}>Cambiar estado</Typography>
-              <Stack direction="row" spacing={1} flexWrap="wrap">
-                <Button onClick={() => setStatus('DISPONIBLE')} disabled={loading}>
-                  DISPONIBLE
-                </Button>
-                <Button onClick={() => setStatus('POR ASEAR')} disabled={loading}>
-                  POR ASEAR
-                </Button>
-                <Button color="error" onClick={() => setStatus('CERRADA')} disabled={loading}>
-                  CERRADA
-                </Button>
-              </Stack>
-            </>
-          )}
+                <Divider />
+                <Typography fontWeight={700}>Cambiar estado</Typography>
 
-          {room.activeSession?.folio && (
-            <Typography variant="caption" color="text.secondary">
-              Tiempo extra, ventas y placas se asocian al folio.
-            </Typography>
-          )}
-        </Stack>
-      </DialogContent>
+                <Stack direction="row" spacing={1} flexWrap="wrap">
+                  <Button
+                    variant="outlined"
+                    color="warning"
+                    onClick={() => setStatus('POR ASEAR')}
+                    disabled={loading}
+                  >
+                    Marcar POR ASEAR
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    color="success"
+                    onClick={() => setStatus('DISPONIBLE')}
+                    disabled={loading}
+                  >
+                    Liberar (DISPONIBLE)
+                  </Button>
+                  <Button
+                    variant="outlined"
+                    color="error"
+                    onClick={() => setStatus('CERRADA')}
+                    disabled={loading}
+                  >
+                    CERRADA
+                  </Button>
+                </Stack>
+              </>
+            )}
 
-      <DialogActions>
-        <Button onClick={onClose} disabled={loading}>
-          Cerrar
-        </Button>
+            {!isDisponible && !isOcupada && !partialTicket && (
+              <>
+                <Divider />
+                <Typography fontWeight={700}>Cambiar estado</Typography>
+                <Stack direction="row" spacing={1} flexWrap="wrap">
+                  <Button onClick={() => setStatus('DISPONIBLE')} disabled={loading}>
+                    DISPONIBLE
+                  </Button>
+                  <Button onClick={() => setStatus('POR ASEAR')} disabled={loading}>
+                    POR ASEAR
+                  </Button>
+                  <Button color="error" onClick={() => setStatus('CERRADA')} disabled={loading}>
+                    CERRADA
+                  </Button>
+                </Stack>
+              </>
+            )}
 
-        {isDisponible && (
-          <Button onClick={handleGenerate} variant="contained" disabled={loading}>
-            Generar ticket
+            {room.activeSession?.folio && (
+              <Typography variant="caption" color="text.secondary">
+                Tiempo extra, ventas y placas se asocian al folio.
+              </Typography>
+            )}
+          </Stack>
+        </DialogContent>
+
+        <DialogActions>
+          <Button onClick={onClose} disabled={loading}>
+            Cerrar
           </Button>
-        )}
-      </DialogActions>
-    </Dialog>
+
+          {isDisponible && (
+            <Button
+              onClick={handleGenerate}
+              variant="contained"
+              disabled={loading || !isRentalConfigValid}
+            >
+              {loading ? <CircularProgress size={20} color="inherit" /> : 'Generar ticket'}
+            </Button>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      {isAdmin && (
+        <RoomPriceDialog
+          open={priceDialogOpen}
+          roomId={room.id}
+          roomNumber={room.number}
+          currentCost={room.cost}
+          onClose={() => setPriceDialogOpen(false)}
+          onUpdated={() => onAfterChange()}
+        />
+      )}
+    </>
   );
 }

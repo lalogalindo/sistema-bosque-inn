@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { styled } from '@mui/material/styles';
 import Avatar from '@mui/material/Avatar';
 import MuiDrawer, { drawerClasses } from '@mui/material/Drawer';
@@ -6,7 +7,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import MenuContent from '../sidebar/MenuContent';
 
-import { getSession } from '../auth/auth.store';
+import { getSession, subscribeSession } from '../auth/auth.store';
 
 const drawerWidth = 240;
 
@@ -22,7 +23,7 @@ const Drawer = styled(MuiDrawer)({
 });
 
 export default function SideMenu() {
-  const session = getSession();
+  const session = useSyncExternalStore(subscribeSession, getSession, getSession);
 
   return (
     <Drawer

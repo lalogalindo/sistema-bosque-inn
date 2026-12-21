@@ -12,6 +12,7 @@ import Paper from '@mui/material/Paper';
 import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import EditIcon from '@mui/icons-material/Edit';
+import LockResetIcon from '@mui/icons-material/LockReset';
 import PersonAddIcon from '@mui/icons-material/PersonAdd';
 import DeleteIcon from '@mui/icons-material/Delete';
 import Dialog from '@mui/material/Dialog';
@@ -42,7 +43,6 @@ type Schedule = {
 type User = {
   id: string;
   username: string;
-  password: string;
   role: 'ADMIN' | 'STAFF';
   is_active: boolean;
   allow_any_time: boolean;
@@ -52,7 +52,7 @@ type User = {
 function defaultSchedules(): Schedule[] {
   return Array.from({ length: 7 }, (_, i) => ({
     day_of_week: i,
-    is_working: i >= 1 && i <= 5, // Lun-Vie por defecto
+    is_working: i >= 1 && i <= 5,
     start_time: '08:00',
     end_time: '16:00',
   }));
@@ -72,7 +72,7 @@ function fromMinutes(mins: number): string {
 
 function getDuration(start: string, end: string): number {
   let diff = toMinutes(end) - toMinutes(start);
-  if (diff <= 0) diff += 24 * 60; // cruza medianoche
+  if (diff <= 0) diff += 24 * 60;
   return diff;
 }
 
@@ -82,7 +82,7 @@ function fmtDuration(mins: number): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-// ─── Edit/Create Dialog ──────────────────────────────────────
+// ─── Edit/Create Dialog (NO password prepopulation; password only for new users) ───
 function UserDialog({
   open,
   user,
@@ -90,7 +90,7 @@ function UserDialog({
   onSaved,
 }: {
   open: boolean;
-  user: User | null; // null = creating
+  user: User | null;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -108,7 +108,7 @@ function UserDialog({
   useEffect(() => {
     if (user) {
       setUsername(user.username);
-      setPassword(user.password);
+      setPassword('');
       setRole(user.role);
       setIsActive(user.is_active);
       setAllowAnyTime(user.allow_any_time);
@@ -134,39 +134,47 @@ function UserDialog({
     );
   }
 
-  // Cambiar hora de entrada → recalcular hora de salida manteniendo la duración actual
   function handleStartChange(day: number, newStart: string, currentEnd: string) {
-    const currentDuration = getDuration(schedules.find(s => s.day_of_week === day)!.start_time, currentEnd);
+    const current = schedules.find((s) => s.day_of_week === day);
+    const currentDuration = getDuration(current?.start_time ?? '08:00', currentEnd);
     const newEnd = fromMinutes(toMinutes(newStart) + currentDuration);
     updateSchedule(day, { start_time: newStart, end_time: newEnd });
   }
 
-  // Cambiar hora de salida → la duración se recalcula sola (es derivada)
   function handleEndChange(day: number, newEnd: string) {
     updateSchedule(day, { end_time: newEnd });
   }
 
-  // Cambiar duración → recalcular hora de salida
   function handleDurationChange(day: number, newDurationHours: number, startTime: string) {
-    const mins = Math.max(0, Math.round(newDurationHours * 60));
+    const mins = Math.max(30, Math.round(newDurationHours * 60));
     const newEnd = fromMinutes(toMinutes(startTime) + mins);
     updateSchedule(day, { end_time: newEnd });
   }
 
-
   async function handleSave() {
-    if (!username.trim() || !password.trim()) {
-      setError('Usuario y contraseña son requeridos');
+    if (!username.trim()) {
+      setError('El usuario es requerido.');
       return;
     }
+    if (isNew && password.length < 6) {
+      setError('La contraseña inicial debe tener al menos 6 caracteres.');
+      return;
+    }
+
     setSaving(true);
     setError('');
     try {
       if (isNew) {
-        await http.post('/api/admin/users', { username, password, role, schedules });
-      } else {
-        await http.patch(`/api/admin/users/${user!.id}`, {
+        await http.post('/api/admin/users', {
+          username: username.trim(),
           password,
+          role,
+          allow_any_time: allowAnyTime,
+          schedules,
+        });
+      } else {
+        // Profile update strictly omits password
+        await http.patch(`/api/admin/users/${user!.id}`, {
           role,
           is_active: isActive,
           allow_any_time: allowAnyTime,
@@ -175,21 +183,21 @@ function UserDialog({
       }
       onSaved();
       onClose();
-    } catch (e: any) {
-      setError(e.message || 'Error al guardar');
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Error al guardar');
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="md" fullWidth>
       <DialogTitle>{isNew ? 'Nuevo Usuario' : `Editar: ${user!.username}`}</DialogTitle>
       <DialogContent>
         {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
         <Grid container spacing={2} sx={{ mt: 1 }}>
-          <Grid size={{ xs: 12, sm: 4 }}>
+          <Grid size={{ xs: 12, sm: isNew ? 4 : 6 }}>
             <TextField
               label="Usuario"
               fullWidth
@@ -198,15 +206,22 @@ function UserDialog({
               disabled={!isNew}
             />
           </Grid>
-          <Grid size={{ xs: 12, sm: 4 }}>
-            <TextField
-              label="Contraseña"
-              fullWidth
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </Grid>
-          <Grid size={{ xs: 12, sm: 4 }}>
+
+          {isNew && (
+            <Grid size={{ xs: 12, sm: 4 }}>
+              <TextField
+                label="Contraseña inicial"
+                type="password"
+                fullWidth
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                helperText="Mínimo 6 caracteres"
+              />
+            </Grid>
+          )}
+
+          <Grid size={{ xs: 12, sm: isNew ? 4 : 6 }}>
             <TextField
               select
               label="Rol"
@@ -220,20 +235,19 @@ function UserDialog({
           </Grid>
         </Grid>
 
-        {!isNew && (
-          <Stack direction="row" spacing={3} sx={{ mt: 2 }}>
+        <Stack direction="row" spacing={3} sx={{ mt: 2 }}>
+          {!isNew && (
             <FormControlLabel
               control={<Switch checked={isActive} onChange={(_, v) => setIsActive(v)} />}
               label="Activo"
             />
-            <FormControlLabel
-              control={<Switch checked={allowAnyTime} onChange={(_, v) => setAllowAnyTime(v)} />}
-              label="Ingreso Libre (fuera de turno)"
-            />
-          </Stack>
-        )}
+          )}
+          <FormControlLabel
+            control={<Switch checked={allowAnyTime} onChange={(_, v) => setAllowAnyTime(v)} />}
+            label="Ingreso Libre (fuera de turno)"
+          />
+        </Stack>
 
-        {/* ── Schedule Grid ── */}
         <Typography variant="subtitle1" sx={{ mt: 3, mb: 1, fontWeight: 600 }}>
           Horario Semanal
         </Typography>
@@ -254,6 +268,7 @@ function UserDialog({
               {schedules.map((s) => {
                 const duration = getDuration(s.start_time, s.end_time);
                 const durationHours = +(duration / 60).toFixed(2);
+                const isOvernight = toMinutes(s.end_time) < toMinutes(s.start_time);
 
                 return (
                   <TableRow
@@ -295,14 +310,20 @@ function UserDialog({
                           type="number"
                           size="small"
                           value={durationHours}
-                          onChange={(e) => handleDurationChange(s.day_of_week, Number(e.target.value), s.start_time)}
+                          onChange={(e) =>
+                            handleDurationChange(s.day_of_week, Number(e.target.value), s.start_time)
+                          }
                           slotProps={{ htmlInput: { min: 0.5, max: 24, step: 0.5 } }}
                           sx={{ width: 90 }}
                         />
-                      ) : '—'}
+                      ) : (
+                        '—'
+                      )}
                     </TableCell>
                     <TableCell sx={{ color: 'text.secondary', fontSize: '0.8rem' }}>
-                      {s.is_working ? fmtDuration(duration) : ''}
+                      {s.is_working
+                        ? `${fmtDuration(duration)}${isOvernight ? ' (+1 día)' : ''}`
+                        : ''}
                     </TableCell>
                   </TableRow>
                 );
@@ -321,6 +342,85 @@ function UserDialog({
   );
 }
 
+// ─── Separate Password Reset Dialog ─────────────────────────
+function ResetPasswordDialog({
+  user,
+  onClose,
+}: {
+  user: User | null;
+  onClose: () => void;
+}) {
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setNewPassword('');
+    setConfirmPassword('');
+    setError('');
+    setSaving(false);
+  }, [user]);
+
+  async function handleReset() {
+    if (!user) return;
+    if (newPassword.length < 6) {
+      setError('La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      await http.post(`/api/admin/users/${user.id}/reset-password`, { newPassword });
+      onClose();
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'No se pudo restablecer la contraseña.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={Boolean(user)} onClose={saving ? undefined : onClose} maxWidth="xs" fullWidth>
+      <DialogTitle>Restablecer contraseña: {user?.username}</DialogTitle>
+      <DialogContent>
+        <Stack spacing={2} sx={{ mt: 1 }}>
+          {error && <Alert severity="error">{error}</Alert>}
+          <Alert severity="info">
+            Al cambiar la contraseña se cerrarán las sesiones activas de este usuario.
+          </Alert>
+          <TextField
+            label="Nueva contraseña"
+            type="password"
+            fullWidth
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            autoComplete="new-password"
+          />
+          <TextField
+            label="Confirmar nueva contraseña"
+            type="password"
+            fullWidth
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            autoComplete="new-password"
+          />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={saving}>Cancelar</Button>
+        <Button variant="contained" onClick={handleReset} disabled={saving}>
+          {saving ? <CircularProgress size={20} /> : 'Restablecer'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
 // ─── Main Page ──────────────────────────────────────────────
 export default function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -329,24 +429,26 @@ export default function UsersPage() {
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<User | null>(null);
-
-  // Delete confirmation
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError('');
     try {
       const data = await http.get<User[]>('/api/admin/users');
       setUsers(data);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Error cargando usuarios');
     } finally {
       setLoading(false);
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+  }, [load]);
 
   function openNew() {
     setEditing(null);
@@ -363,12 +465,11 @@ export default function UsersPage() {
       await http.patch(`/api/admin/users/${u.id}`, {
         allow_any_time: !u.allow_any_time,
       });
-      // Actualizar localmente sin recargar todo
       setUsers((prev) =>
-        prev.map((x) => x.id === u.id ? { ...x, allow_any_time: !x.allow_any_time } : x)
+        prev.map((x) => (x.id === u.id ? { ...x, allow_any_time: !x.allow_any_time } : x))
       );
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Error actualizando usuario');
     }
   }
 
@@ -379,8 +480,8 @@ export default function UsersPage() {
       await http.del(`/api/admin/users/${deleteTarget.id}`);
       setDeleteTarget(null);
       load();
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : 'Error eliminando usuario');
     } finally {
       setDeleting(false);
     }
@@ -448,10 +549,22 @@ export default function UsersPage() {
                   </TableCell>
                   <TableCell align="center">
                     <Stack direction="row" spacing={0.5} justifyContent="center">
-                      <IconButton size="small" onClick={() => openEdit(u)} title="Editar">
+                      <IconButton size="small" onClick={() => openEdit(u)} title="Editar perfil y horario">
                         <EditIcon fontSize="small" />
                       </IconButton>
-                      <IconButton size="small" onClick={() => setDeleteTarget(u)} title="Eliminar" color="error">
+                      <IconButton
+                        size="small"
+                        onClick={() => setResetTarget(u)}
+                        title="Restablecer contraseña"
+                      >
+                        <LockResetIcon fontSize="small" />
+                      </IconButton>
+                      <IconButton
+                        size="small"
+                        onClick={() => setDeleteTarget(u)}
+                        title="Eliminar"
+                        color="error"
+                      >
                         <DeleteIcon fontSize="small" />
                       </IconButton>
                     </Stack>
@@ -477,7 +590,8 @@ export default function UsersPage() {
         onSaved={load}
       />
 
-      {/* ── Delete Confirmation Modal ── */}
+      <ResetPasswordDialog user={resetTarget} onClose={() => setResetTarget(null)} />
+
       <Dialog open={!!deleteTarget} onClose={() => setDeleteTarget(null)}>
         <DialogTitle>¿Eliminar usuario?</DialogTitle>
         <DialogContent>

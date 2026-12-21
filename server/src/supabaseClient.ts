@@ -1,15 +1,16 @@
-import { createClient } from '@supabase/supabase-js';
-import dotenv from 'dotenv';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { loadEnv } from './config/env.js';
 
-dotenv.config();
+let client: SupabaseClient | null = null;
 
-const supabaseUrl = process.env.SUPABASE_URL || '';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
-
-if (!supabaseUrl || !supabaseKey) {
-  console.warn('Supabase credentials missing. Ensure SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are set.');
+export function getSupabaseClient(): SupabaseClient {
+  if (client) return client;
+  const env = loadEnv();
+  client = createClient(env.supabaseUrl, env.supabaseKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+    },
+  });
+  return client;
 }
-
-// Ahora el cliente limpiará la URL automáticamente
-const cleanUrl = supabaseUrl.replace(/\/rest\/v1\/?$/, '');
-export const supabase = createClient(cleanUrl, supabaseKey);

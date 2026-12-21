@@ -1,13 +1,15 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { lazy, Suspense } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import Dashboard from './features/dashboard/Dashboard';
 import SignIn from './features/auth/SignIn';
 import RequireAuth from './features/auth/RequireAuth';
-import { getSession } from './features/auth/auth.store';
+import { onSessionExpired } from './features/auth/auth.store';
 import TicketPrintPage from './features/ticket/TicketPrintPage';
 import RoomsGrid from './features/rooms/RoomsGrid';
 import CircularProgress from '@mui/material/CircularProgress';
 import Box from '@mui/material/Box';
+import Snackbar from '@mui/material/Snackbar';
+import Alert from '@mui/material/Alert';
 
 const UsersPage = lazy(() => import('./features/users/UsersPage'));
 const ReportsPage = lazy(() => import('./features/reports/ReportsPage'));
@@ -20,16 +22,38 @@ function Loading() {
   );
 }
 
-export default function App() {
-  const session = getSession();
+function SessionWatcher() {
+  const navigate = useNavigate();
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    return onSessionExpired((reason) => {
+      setNotice(reason);
+      navigate('/login', { replace: true });
+    });
+  }, [navigate]);
 
   return (
+    <Snackbar
+      open={Boolean(notice)}
+      autoHideDuration={6000}
+      onClose={() => setNotice(null)}
+      anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+    >
+      <Alert severity="warning" variant="filled" onClose={() => setNotice(null)}>
+        {notice}
+      </Alert>
+    </Snackbar>
+  );
+}
+
+export default function App() {
+  return (
     <BrowserRouter>
+      <SessionWatcher />
       <Routes>
-        {/* Login */}
         <Route path="/login" element={<SignIn />} />
 
-        {/* Dashboard layout — protegido */}
         <Route
           element={
             <RequireAuth>
@@ -37,15 +61,30 @@ export default function App() {
             </RequireAuth>
           }
         >
-          {/* Home: Habitaciones (todos) */}
           <Route path="/" element={<RoomsGrid />} />
 
-          {/* Admin pages */}
-          <Route path="/users" element={<Suspense fallback={<Loading />}><UsersPage /></Suspense>} />
-          <Route path="/reports" element={<Suspense fallback={<Loading />}><ReportsPage /></Suspense>} />
+          <Route
+            path="/users"
+            element={
+              <RequireAuth requireRole="ADMIN">
+                <Suspense fallback={<Loading />}>
+                  <UsersPage />
+                </Suspense>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/reports"
+            element={
+              <RequireAuth requireRole="ADMIN">
+                <Suspense fallback={<Loading />}>
+                  <ReportsPage />
+                </Suspense>
+              </RequireAuth>
+            }
+          />
         </Route>
 
-        {/* Página de impresión de tickets */}
         <Route
           path="/print/:folio"
           element={
@@ -55,17 +94,7 @@ export default function App() {
           }
         />
 
-        {/* Redirección automática */}
-        <Route
-          path="*"
-          element={
-            session ? (
-              <Navigate to="/" replace />
-            ) : (
-              <Navigate to="/login" replace />
-            )
-          }
-        />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   );

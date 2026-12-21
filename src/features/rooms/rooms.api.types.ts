@@ -7,17 +7,19 @@ export type TimeOption = {
   label: string;
   minutes: number;
 };
+
 export type VehicleInfo = {
-  plate: string;         // texto normalizado
-  photoDataUrl: string;  // base64 data URL (MVP)
-  takenAt: string;       // ISO
+  plate: string;
+  takenAt: string;
+  hasPhoto?: boolean;
+  photoDataUrl?: string;
 };
 
 export type Ticket = {
   folio: string;
   roomId: string;
   roomNumber: number;
-  createdAt: string; // ISO
+  createdAt: string;
   minutes: number;
   entryType: EntryType;
 
@@ -27,12 +29,16 @@ export type Ticket = {
   totalCost: number;
 
   statusAtIssue: RoomStatus;
-
   vehicle?: VehicleInfo;
+};
+
+export type TicketWithExtras = Ticket & {
+  extras: ExtraItem[];
 };
 
 export type ActiveSession = {
   sessionId: string;
+  roomId?: string;
   folio: string;
   startedAt: string;
   endsAt: string;
@@ -51,6 +57,7 @@ export type ActiveSession = {
 
 export type ExtraItem = {
   id: string;
+  folio?: string;
   at: string;
   name: string;
   qty: number;
@@ -63,7 +70,9 @@ export type RoomLogEventType =
   | 'TICKET_ISSUED'
   | 'TICKET_REPRINTED'
   | 'TIME_EXTENDED'
-  | 'EXTRA_SOLD';
+  | 'EXTRA_SOLD'
+  | 'VEHICLE_REGISTERED'
+  | 'PRICE_CHANGE';
 
 export type RoomLog = {
   id: string;
@@ -81,6 +90,7 @@ export type RoomLog = {
 
 export type HotelConfig = {
   currency: 'MXN';
+  timezone?: string;
   roomsCount: number;
   rentalTimeOptions: TimeOption[];
   extendTimeOptions: TimeOption[];

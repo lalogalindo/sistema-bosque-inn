@@ -1,62 +1,138 @@
-import { mockFetch } from './mockApi';
+import { clearSession, getCsrfToken, notifySessionExpired } from '../features/auth/auth.store';
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-export type HttpClientOptions = {
-  baseUrl: string; // ej: "mock" o "https://tu-api.com"
-  useMock: boolean;
+export type RequestOptions = {
+  signal?: AbortSignal;
+  idempotencyKey?: string;
+  skipAuthRedirect?: boolean;
 };
 
-const opts: HttpClientOptions = {
-  baseUrl: import.meta.env.VITE_API_BASE_URL ?? 'mock',
-  useMock: (import.meta.env.VITE_USE_MOCK_API ?? 'true') === 'true',
-};
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  details?: unknown;
 
-async function request<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
-  const url = opts.baseUrl === 'mock' ? path : `${opts.baseUrl}${path}`;
+  constructor(message: string, status: number, code?: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
 
-  const init: RequestInit = {
-    method,
-    headers: { 'Content-Type': 'application/json' },
+function resolveApiBaseUrl(): string {
+  const useMock = String(import.meta.env.VITE_USE_MOCK_API ?? 'false').toLowerCase() === 'true';
+  if (useMock) {
+    throw new Error('Modo mock deshabilitado. Configura VITE_USE_MOCK_API=false y VITE_API_BASE_URL.');
+  }
+
+  const rawBase = (import.meta.env.VITE_API_BASE_URL ?? '').trim();
+  if (!rawBase || rawBase === 'mock') {
+    throw new Error('VITE_API_BASE_URL no está configurado.');
+  }
+
+  return rawBase.replace(/\/+$/, '');
+}
+
+function readCsrfCookie(): string | null {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(/(?:^|;\s*)bosque_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function request<T>(
+  method: HttpMethod,
+  path: string,
+  body?: unknown,
+  options?: RequestOptions
+): Promise<T> {
+  const baseUrl = resolveApiBaseUrl();
+  const url = `${baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
   };
 
   if (body !== undefined) {
-    // Si hay una sesión activa, inyectamos el userId en el cuerpo de la petición
-    // para que el servidor sepa quién hizo el cambio.
-    const sessionRaw = localStorage.getItem('hotel_session_v1');
-    let enrichedBody = body;
-    if (sessionRaw && typeof body === 'object' && body !== null) {
-        try {
-            const session = JSON.parse(sessionRaw);
-            if (session.id) {
-                enrichedBody = { ...body, userId: session.id };
-            }
-        } catch {}
-    }
-    init.body = JSON.stringify(enrichedBody);
+    headers['Content-Type'] = 'application/json';
   }
 
-  const res = opts.useMock ? await mockFetch(url, init) : await fetch(url, init);
+  const isMutating = method !== 'GET';
+  if (isMutating) {
+    const csrfToken = getCsrfToken() ?? readCsrfCookie();
+    if (csrfToken) {
+      headers['X-CSRF-Token'] = csrfToken;
+    }
+  }
+
+  if (options?.idempotencyKey) {
+    headers['Idempotency-Key'] = options.idempotencyKey;
+  }
+
+  const res = await fetch(url, {
+    method,
+    headers,
+    credentials: 'include',
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: options?.signal,
+  });
 
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
+    let msg = `Error HTTP ${res.status}`;
+    let code: string | undefined;
+    let details: unknown;
+
     try {
       const data = await res.json();
-      msg = data?.message ?? msg;
-    } catch {}
-    throw new Error(msg);
+      if (data && typeof data === 'object') {
+        if (typeof data.message === 'string' && data.message.trim()) {
+          msg = data.message;
+        }
+        if (typeof data.code === 'string') {
+          code = data.code;
+        }
+        details = data.details;
+      }
+    } catch {
+      // Non-JSON error response
+    }
+
+    if (
+      res.status === 401 &&
+      !options?.skipAuthRedirect &&
+      !path.startsWith('/api/auth/login')
+    ) {
+      clearSession();
+      notifySessionExpired(msg);
+    }
+
+    throw new ApiError(msg, res.status, code, details);
   }
 
-  // 204 no content
-  if (res.status === 204) return undefined as T;
+  if (res.status === 204) {
+    return undefined as T;
+  }
 
   return (await res.json()) as T;
 }
 
+export function createIdempotencyKey(prefix = 'op'): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export const http = {
-  get: <T>(path: string) => request<T>('GET', path),
-  post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
-  patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
-  put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
-  del: <T>(path: string) => request<T>('DELETE', path),
+  get: <T>(path: string, options?: RequestOptions) => request<T>('GET', path, undefined, options),
+  post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('POST', path, body, options),
+  patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('PATCH', path, body, options),
+  put: <T>(path: string, body?: unknown, options?: RequestOptions) =>
+    request<T>('PUT', path, body, options),
+  del: <T>(path: string, options?: RequestOptions) =>
+    request<T>('DELETE', path, undefined, options),
 };

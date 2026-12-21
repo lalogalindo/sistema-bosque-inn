@@ -10,11 +10,15 @@ import Logo from '../../assets/images/logo.png';
 import QR from '../../assets/images/QR.jpg';
 
 import {
-  getTicketByFolio,
-  getExtrasForFolio,
+  getTicketForPrint,
   type Ticket,
   type ExtraItem,
-} from '../rooms'; // si no usas alias, cámbialo a tu path real
+} from '../rooms';
+import {
+  formatExactDuration,
+  formatMoneyMxn,
+  isTicketFinanciallyConsistent,
+} from '../rooms/utils/formatters';
 
 export default function TicketPrintPage() {
   const { folio = '' } = useParams();
@@ -25,23 +29,38 @@ export default function TicketPrintPage() {
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
+    const controller = new AbortController();
     (async () => {
       try {
         setLoading(true);
         setError(null);
-        const t = await getTicketByFolio(folio);
-        const e = await getExtrasForFolio(folio);
-        setTicket(t);
-        setExtras(e);
+        const data = await getTicketForPrint(folio, controller.signal);
+        if (controller.signal.aborted) return;
+
+        if (!isTicketFinanciallyConsistent(data)) {
+          setTicket(null);
+          setExtras([]);
+          setError(
+            'La información financiera de este ticket está incompleta o inconsistente. No se permite imprimir.'
+          );
+          return;
+        }
+
+        setTicket(data);
+        setExtras(data.extras);
       } catch (err: unknown) {
-        setError(err instanceof Error 
-          ? err.message
-          : 'No se pudo cargar el ticket'
+        if (controller.signal.aborted) return;
+        setError(
+          err instanceof Error ? err.message : 'No se pudo cargar el ticket'
         );
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
     })();
+
+    return () => controller.abort();
   }, [folio]);
 
   if (loading) {
@@ -53,11 +72,20 @@ export default function TicketPrintPage() {
   }
 
   if (error || !ticket) {
-    return <Alert severity="error">{error ?? 'Ticket no encontrado'}</Alert>;
+    return (
+      <Box sx={{ p: 3 }}>
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error ?? 'Ticket no encontrado'}
+        </Alert>
+        <Button component={Link} to="/" variant="outlined">
+          Volver
+        </Button>
+      </Box>
+    );
   }
 
-  const fmtMoney = (n: number) => `$${n.toLocaleString('es-MX')}`;
-  const fmtDate = (iso: string) => new Date(iso).toLocaleString('es-MX');
+  const fmtDate = (iso: string) =>
+    new Date(iso).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' });
 
   return (
     <Box>
@@ -71,15 +99,15 @@ export default function TicketPrintPage() {
       </Box>
 
       <div className="ticket">
-        <Box 
-          component='img' 
+        <Box
+          component="img"
           src={Logo}
           sx={{
-            filter: "grayscale(100%)",
+            filter: 'grayscale(100%)',
             maxWidth: '40mm',
             display: 'block',
-            m: 'auto'
-          }} 
+            m: 'auto',
+          }}
         />
         <h2 style={{ margin: 0, textAlign: 'center' }}>BOSQUE INN</h2>
         <div>Ticket de renta</div>
@@ -88,28 +116,26 @@ export default function TicketPrintPage() {
         <div><strong>Folio:</strong> {ticket.folio}</div>
         <div><strong>Habitación:</strong> {ticket.roomNumber}</div>
         <div><strong>Fecha:</strong> {fmtDate(ticket.createdAt)}</div>
-        <div><strong>Tiempo inicial:</strong> {Math.round(ticket.minutes / 60)} horas</div>
+        <div><strong>Tiempo inicial:</strong> {formatExactDuration(ticket.minutes)}</div>
         <div><strong>Entrada:</strong> {ticket.entryType === 'CAR' ? 'En coche' : 'Caminando'}</div>
 
         <Divider sx={{ my: 1 }} />
 
-        {/* DESGLOSE */}
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <span><strong>Renta (base)</strong></span>
-          <span>{fmtMoney(ticket.baseCost)}</span>
+          <span>{formatMoneyMxn(ticket.baseCost)}</span>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <span><strong>Tiempo extra</strong></span>
-          <span>{fmtMoney(ticket.timeExtraCost)}</span>
+          <span>{formatMoneyMxn(ticket.timeExtraCost)}</span>
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between' }}>
           <span><strong>Ventas / extras</strong></span>
-          <span>{fmtMoney(ticket.extrasCost)}</span>
+          <span>{formatMoneyMxn(ticket.extrasCost)}</span>
         </div>
 
-        {/* Detalle de ventas abiertas */}
         {extras.length > 0 && (
           <>
             <Divider sx={{ my: 1 }} />
@@ -119,7 +145,7 @@ export default function TicketPrintPage() {
               <div key={x.id} style={{ marginTop: 6 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                   <span>{x.name}</span>
-                  <span>{fmtMoney(x.total)}</span>
+                  <span>{formatMoneyMxn(x.total)}</span>
                 </div>
                 <div style={{ fontSize: 12, opacity: 0.8 }}>
                   {fmtDate(x.at)}
@@ -132,7 +158,7 @@ export default function TicketPrintPage() {
         <Divider sx={{ my: 1 }} />
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 18 }}>
           <span><strong>TOTAL</strong></span>
-          <span><strong>{fmtMoney(ticket.totalCost)}</strong></span>
+          <span><strong>{formatMoneyMxn(ticket.totalCost)}</strong></span>
         </div>
 
         <Divider sx={{ my: 1 }} />
@@ -147,15 +173,15 @@ export default function TicketPrintPage() {
           Si requiere factura, solicitarla vía WhatsApp al 246 111 2566 o escaneando el QR.
         </div>
 
-        <Box 
-          component='img' 
+        <Box
+          component="img"
           src={QR}
           sx={{
-            filter: "grayscale(100%)",
+            filter: 'grayscale(100%)',
             maxWidth: '50mm',
             display: 'block',
-            m: 'auto'
-          }} 
+            m: 'auto',
+          }}
         />
 
         <Divider sx={{ my: 1 }} />
