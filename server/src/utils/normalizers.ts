@@ -24,6 +24,13 @@ export type NormalizedActiveSession = {
   vehicle?: NormalizedVehicleSummary;
 };
 
+export type NormalizedCleaningSummary = {
+  cycleId: string;
+  totalTasks: number;
+  completedTasks: number;
+  startedAt: string;
+};
+
 export type NormalizedRoom = {
   id: string;
   number: number;
@@ -32,6 +39,7 @@ export type NormalizedRoom = {
   cost: number;
   baseMinutes?: number;
   activeSession: NormalizedActiveSession | null;
+  cleaningSummary: NormalizedCleaningSummary | null;
 };
 
 export type NormalizedTicket = {
@@ -102,7 +110,8 @@ export function normalizeActiveSession(
 
 export function normalizeRoom(
   raw: Record<string, any>,
-  sessionRaw?: Record<string, any> | null
+  sessionRaw?: Record<string, any> | null,
+  cleaningSummary?: NormalizedCleaningSummary | null
 ): NormalizedRoom {
   const baseMinutesRaw = raw.baseMinutes ?? raw.base_minutes;
   return {
@@ -115,6 +124,7 @@ export function normalizeRoom(
       ? { baseMinutes: Number(baseMinutesRaw) }
       : {}),
     activeSession: sessionRaw ? normalizeActiveSession(sessionRaw, { includePhoto: false }) : null,
+    cleaningSummary: cleaningSummary ?? null,
   };
 }
 

@@ -1,9 +1,13 @@
 import { http } from '../../../api/httpClient';
+import type { CleaningSummary } from '../../cleaning/cleaning.types';
 import type { Room, RoomStatus } from '../rooms.types';
 import type { ActiveSession, EntryType, VehicleInfo } from '../rooms.api.types';
 import { parseStrictMoney } from '../utils/formatters';
 
-export type RoomWithSession = Room & { activeSession: ActiveSession | null };
+export type RoomWithSession = Room & {
+  activeSession: ActiveSession | null;
+  cleaningSummary?: CleaningSummary | null;
+};
 
 export function normalizeActiveSession(raw: Record<string, any>): ActiveSession {
   const sessionId = raw.sessionId ?? raw.sessionid;
@@ -61,6 +65,17 @@ export function normalizeRoom(raw: Record<string, any>): RoomWithSession {
     (Array.isArray(raw.active_sessions) ? raw.active_sessions[0] : null) ??
     null;
 
+  const rawCleaning = raw.cleaningSummary;
+  const cleaningSummary: CleaningSummary | null =
+    rawCleaning && typeof rawCleaning === 'object' && typeof rawCleaning.cycleId === 'string'
+      ? {
+          cycleId: String(rawCleaning.cycleId),
+          totalTasks: Number(rawCleaning.totalTasks ?? 0),
+          completedTasks: Number(rawCleaning.completedTasks ?? 0),
+          startedAt: String(rawCleaning.startedAt ?? ''),
+        }
+      : null;
+
   return {
     id: String(raw.id),
     number: Number(raw.number),
@@ -72,6 +87,7 @@ export function normalizeRoom(raw: Record<string, any>): RoomWithSession {
         ? Number(raw.baseMinutes ?? raw.base_minutes)
         : undefined,
     activeSession: rawSession ? normalizeActiveSession(rawSession) : null,
+    cleaningSummary,
   };
 }
 

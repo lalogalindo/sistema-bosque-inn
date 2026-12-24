@@ -3,6 +3,9 @@ import Card from '@mui/material/Card';
 import CardContent from '@mui/material/CardContent';
 import Typography from '@mui/material/Typography';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import ButtonBase from '@mui/material/ButtonBase';
+import CircularProgress from '@mui/material/CircularProgress';
 import Stack from '@mui/material/Stack';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
@@ -10,6 +13,7 @@ import AccessTimeRoundedIcon from '@mui/icons-material/AccessTimeRounded';
 import type { RoomStatus } from './rooms.types';
 import type { RoomWithSession } from './api/rooms.client';
 import RoomStatusMenu from './RoomStatusMenu';
+import CleaningProgress from '../cleaning/components/CleaningProgress';
 import { bosquePalette } from '../../template/shared-theme/themePrimitives';
 import { formatMoneyMxn } from './utils/formatters';
 
@@ -90,9 +94,19 @@ const RoomCard = React.memo(function RoomCard(props: {
   busy?: boolean;
   onSelectStatus: (room: RoomWithSession, nextStatus: RoomStatus) => void;
   onOpenSale: (room: RoomWithSession) => void;
+  onOpenCleaning?: (room: RoomWithSession) => void;
+  onCompleteCleaning?: (room: RoomWithSession) => void;
   onExpiryWarning?: (roomNumber: number, folio: string) => void;
 }) {
-  const { room, busy = false, onSelectStatus, onOpenSale, onExpiryWarning } = props;
+  const {
+    room,
+    busy = false,
+    onSelectStatus,
+    onOpenSale,
+    onOpenCleaning,
+    onCompleteCleaning,
+    onExpiryWarning,
+  } = props;
 
   const endsAtMs = room.activeSession?.endsAt
     ? new Date(room.activeSession.endsAt).getTime()
@@ -100,7 +114,11 @@ const RoomCard = React.memo(function RoomCard(props: {
   const folio = room.activeSession?.folio ?? null;
   const isClosed = room.status === 'CERRADA';
   const isOccupied = room.status === 'OCUPADA';
+  const isCleaning = room.status === 'POR ASEAR';
   const isTaxi = isOccupied && String(room.activeSession?.entryType) === 'TAXI';
+  const cleaningTotal = room.cleaningSummary?.totalTasks ?? 0;
+  const cleaningCompleted = room.cleaningSummary?.completedTasks ?? 0;
+  const isCleaningDone = isCleaning && cleaningTotal > 0 && cleaningCompleted >= cleaningTotal;
 
   return (
     <Card
@@ -243,6 +261,61 @@ const RoomCard = React.memo(function RoomCard(props: {
             roomNumber={room.number}
             onExpiryWarning={onExpiryWarning}
           />
+        )}
+
+        {isCleaning && (
+          <Box sx={{ mt: 2 }}>
+            <ButtonBase
+              type="button"
+              onClick={() => onOpenCleaning?.(room)}
+              disabled={busy}
+              aria-label={`Revisar checklist de limpieza de habitación ${room.number}`}
+              sx={{
+                width: '100%',
+                display: 'block',
+                textAlign: 'left',
+                borderRadius: '10px',
+                p: 0.5,
+                mx: -0.5,
+                transition: 'background-color 120ms ease',
+                '&:hover': {
+                  bgcolor: 'bosque.surfaceSecondary',
+                },
+              }}
+            >
+              <CleaningProgress
+                label="Limpieza"
+                completed={cleaningCompleted}
+                total={cleaningTotal}
+                counterSuffix="tareas"
+              />
+            </ButtonBase>
+
+            <Button
+              variant="outlined"
+              fullWidth
+              disabled={busy}
+              onClick={() =>
+                isCleaningDone ? onCompleteCleaning?.(room) : onOpenCleaning?.(room)
+              }
+              startIcon={busy ? <CircularProgress size={14} color="inherit" /> : undefined}
+              sx={{
+                mt: 1.5,
+                minHeight: 42,
+                borderRadius: '12px',
+                borderColor: 'divider',
+                color: 'text.primary',
+                fontWeight: 700,
+                bgcolor: 'background.paper',
+                '&:hover': {
+                  borderColor: 'text.primary',
+                  bgcolor: 'bosque.surfaceSecondary',
+                },
+              }}
+            >
+              {isCleaningDone ? 'Terminar limpieza' : 'Abrir checklist'}
+            </Button>
+          </Box>
         )}
       </CardContent>
     </Card>

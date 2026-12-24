@@ -38,6 +38,14 @@ import {
   resetUserPassword,
   updateUserProfileAndSchedules,
 } from './services/usersOps.js';
+import {
+  completeRoomCleaning,
+  getActiveCleaningSummaries,
+  getRoomCleaningCycle,
+  listCleaningTemplate,
+  saveCleaningTemplate,
+  toggleCleaningTask,
+} from './services/cleaningOps.js';
 import { parseRequiredMoney, roundMoney } from './utils/money.js';
 import {
   normalizeExtraItem,
@@ -242,7 +250,7 @@ export function createApp() {
     '/api/rooms',
     asyncHandler(async (_req, res) => {
       const pool = getDbPool();
-      const [roomsRes, sessionsRes] = await Promise.all([
+      const [roomsRes, sessionsRes, cleaningByRoom] = await Promise.all([
         pool.query<Record<string, any>>(
           `SELECT *
            FROM public.rooms
@@ -272,6 +280,7 @@ export function createApp() {
              END AS vehicle
            FROM public.active_sessions`
         ),
+        getActiveCleaningSummaries(pool),
       ]);
 
       const sessionsByRoom = new Map<string, Record<string, any>[]>();
@@ -290,7 +299,9 @@ export function createApp() {
             'DUPLICATE_ACTIVE_SESSION'
           );
         }
-        return normalizeRoom(r, list[0] ?? null);
+        const cleaningSummary =
+          r.status === 'POR ASEAR' ? (cleaningByRoom.get(r.id) ?? null) : null;
+        return normalizeRoom(r, list[0] ?? null, cleaningSummary);
       });
 
       res.json(mapped);
@@ -358,6 +369,57 @@ export function createApp() {
         name: req.body?.name,
         cost: req.body?.cost,
         baseMinutes: req.body?.baseMinutes,
+        actorUserId: req.auth!.userId,
+      });
+      res.json(result);
+    })
+  );
+
+  // -------- CLEANING CHECKLIST --------
+  app.get(
+    '/api/cleaning/template',
+    requireAdmin,
+    asyncHandler(async (_req, res) => {
+      const tasks = await listCleaningTemplate();
+      res.json(tasks);
+    })
+  );
+
+  app.put(
+    '/api/cleaning/template',
+    requireAdmin,
+    asyncHandler(async (req, res) => {
+      const tasks = await saveCleaningTemplate(req.body?.tasks);
+      res.json(tasks);
+    })
+  );
+
+  app.get(
+    '/api/rooms/:id/cleaning',
+    asyncHandler(async (req, res) => {
+      const cycle = await getRoomCleaningCycle(String(req.params.id));
+      res.json(cycle);
+    })
+  );
+
+  app.patch(
+    '/api/rooms/:id/cleaning/tasks/:taskId',
+    asyncHandler(async (req, res) => {
+      const cycle = await toggleCleaningTask({
+        roomId: String(req.params.id),
+        taskId: String(req.params.taskId),
+        completed: req.body?.completed,
+        actorUserId: req.auth!.userId,
+      });
+      res.json(cycle);
+    })
+  );
+
+  app.post(
+    '/api/rooms/:id/cleaning/complete',
+    asyncHandler(async (req, res) => {
+      const result = await completeRoomCleaning({
+        roomId: String(req.params.id),
         actorUserId: req.auth!.userId,
       });
       res.json(result);

@@ -71,13 +71,18 @@ export function isValidRole(role: unknown): role is UserRole {
 
 /**
  * Validates allowed status transitions via PATCH /api/rooms/:id/status.
- * Note: transitioning TO 'OCUPADA' is only allowed via POST /api/tickets.
+ * Note:
+ * - Transitioning TO 'OCUPADA' is only allowed via POST /api/tickets.
+ * - Transitioning FROM 'POR ASEAR' TO 'DISPONIBLE' is only allowed via POST /api/rooms/:id/cleaning/complete.
  */
 export function isAllowedManualStatusTransition(
   fromStatus: RoomStatus,
   toStatus: RoomStatus
 ): boolean {
   if (toStatus === 'OCUPADA') {
+    return false;
+  }
+  if (fromStatus === 'POR ASEAR' && toStatus === 'DISPONIBLE') {
     return false;
   }
   if (fromStatus === toStatus) {

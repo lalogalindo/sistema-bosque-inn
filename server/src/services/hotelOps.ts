@@ -29,6 +29,10 @@ import {
   normalizePlate,
   validateVehiclePhotoDataUrl,
 } from '../utils/vehicle.js';
+import {
+  cancelActiveCleaningCycleInTx,
+  startCleaningCycleInTx,
+} from './cleaningOps.js';
 
 async function generateUniqueFolio(client: pg.PoolClient, now: Date): Promise<string> {
   try {
@@ -579,10 +583,15 @@ export async function updateRoomStatus(args: {
 
     if (!isAllowedManualStatusTransition(room.status, status)) {
       throw new HttpError(
-        400,
+        room.status === 'POR ASEAR' && status === 'DISPONIBLE' ? 409 : 400,
         status === 'OCUPADA'
           ? 'Para ocupar una habitación debes generar un ticket.'
-          : `Transición de estado inválida (${room.status} -> ${status}).`
+          : room.status === 'POR ASEAR' && status === 'DISPONIBLE'
+            ? 'Debes completar y confirmar el checklist de limpieza para pasar a Disponible.'
+            : `Transición de estado inválida (${room.status} -> ${status}).`,
+        room.status === 'POR ASEAR' && status === 'DISPONIBLE'
+          ? 'CLEANING_REQUIRED'
+          : undefined
       );
     }
 
@@ -614,6 +623,12 @@ export async function updateRoomStatus(args: {
     }
 
     await client.query(`UPDATE public.rooms SET status = $1 WHERE id = $2`, [status, roomId]);
+
+    if (status === 'POR ASEAR') {
+      await startCleaningCycleInTx(client, roomId);
+    } else if (room.status === 'POR ASEAR') {
+      await cancelActiveCleaningCycleInTx(client, roomId);
+    }
 
     await client.query(
       `INSERT INTO public.room_logs (

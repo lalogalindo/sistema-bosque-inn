@@ -127,11 +127,13 @@ export default function RoomStatusMenu({
         {ROOM_STATUS_OPTIONS.map((opt) => {
           const isCurrent = opt.value === status;
           const showOpensCheckinHint = opt.value === 'OCUPADA' && !isCurrent;
+          const blockedByCleaning = status === 'POR ASEAR' && opt.value === 'DISPONIBLE';
 
           return (
             <MenuItem
               key={opt.value}
               selected={isCurrent}
+              disabled={blockedByCleaning}
               onClick={() => handleChooseStatus(opt.value)}
               sx={(theme) => {
                 const colors = theme.palette.bosque.status[opt.value];
@@ -184,6 +186,12 @@ export default function RoomStatusMenu({
               {showOpensCheckinHint && (
                 <Typography variant="caption" sx={{ color: 'text.secondary' }}>
                   abre registro
+                </Typography>
+              )}
+
+              {blockedByCleaning && (
+                <Typography variant="caption" sx={{ color: 'text.secondary' }}>
+                  usa checklist
                 </Typography>
               )}
             </MenuItem>

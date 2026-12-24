@@ -105,7 +105,8 @@ describe('Business Rules & Catalog Validation', () => {
     expect(isAllowedManualStatusTransition('DISPONIBLE', 'OCUPADA')).toBe(false);
     expect(isAllowedManualStatusTransition('OCUPADA', 'POR ASEAR')).toBe(true);
     expect(isAllowedManualStatusTransition('OCUPADA', 'DISPONIBLE')).toBe(true);
-    expect(isAllowedManualStatusTransition('POR ASEAR', 'DISPONIBLE')).toBe(true);
+    expect(isAllowedManualStatusTransition('POR ASEAR', 'DISPONIBLE')).toBe(false);
+    expect(isAllowedManualStatusTransition('POR ASEAR', 'CERRADA')).toBe(true);
     expect(isAllowedManualStatusTransition('DISPONIBLE', 'DISPONIBLE')).toBe(false);
   });
 });

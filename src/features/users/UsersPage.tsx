@@ -41,6 +41,7 @@ import {
   type RoomWithSession,
 } from '../rooms/services/rooms.service';
 import { roundMoney } from '../rooms/utils/formatters';
+import CleaningSettings from '../cleaning/components/CleaningSettings';
 
 const DAY_NAMES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 
@@ -823,7 +824,7 @@ export default function UsersPage() {
         Usuarios
       </Typography>
 
-      {/* Pestañas: Usuarios / Habitaciones */}
+      {/* Pestañas: Usuarios / Habitaciones / Checklist de limpieza */}
       <Tabs
         value={activeTab}
         onChange={(_, v) => setActiveTab(v)}
@@ -832,6 +833,7 @@ export default function UsersPage() {
       >
         <Tab label="Usuarios" />
         <Tab label="Habitaciones" />
+        {currentUser?.role === 'ADMIN' && <Tab label="Checklist de limpieza" />}
       </Tabs>
 
       {activeTab === 0 && (
@@ -998,6 +1000,8 @@ export default function UsersPage() {
       )}
 
       {activeTab === 1 && <RoomsConfigTab />}
+
+      {activeTab === 2 && currentUser?.role === 'ADMIN' && <CleaningSettings />}
 
       <UserDialog
         open={dialogOpen}

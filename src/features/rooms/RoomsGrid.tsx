@@ -19,6 +19,9 @@ import type { RoomStatus } from './rooms.types';
 import type { RoomWithSession } from './api/rooms.client';
 import { getRooms, updateRoomStatus } from './services/rooms.service';
 import { useToast } from '../dashboard/ToastContext';
+import CleaningModal from '../cleaning/components/CleaningModal';
+import { cleaningService } from '../cleaning/cleaning.service';
+import type { CleaningSummary } from '../cleaning/cleaning.types';
 
 type ExpiryNotification = {
   folio: string;
@@ -38,6 +41,7 @@ export default function RoomsGrid() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [cleaningRoomId, setCleaningRoomId] = useState<string | null>(null);
   const [busyRooms, setBusyRooms] = useState<Record<string, boolean>>({});
   const [confirmExit, setConfirmExit] = useState<ExitOccupiedConfirm | null>(null);
   const [confirmingExit, setConfirmingExit] = useState(false);
@@ -120,6 +124,11 @@ export default function RoomsGrid() {
         });
         await load({ silent: true });
         showToast(`Habitación ${room.number} → ${nextStatus}`);
+
+        // Automatically open CleaningModal after OCUPADA -> POR ASEAR
+        if (room.status === 'OCUPADA' && nextStatus === 'POR ASEAR') {
+          setCleaningRoomId(room.id);
+        }
       } catch (e: unknown) {
         const msg = e instanceof Error ? e.message : 'No se pudo cambiar el estado.';
         setError(msg);
@@ -162,6 +171,49 @@ export default function RoomsGrid() {
     setSelectedId(room.id);
   }, []);
 
+  const handleOpenCleaning = useCallback((room: RoomWithSession) => {
+    setCleaningRoomId(room.id);
+  }, []);
+
+  const handleCleaningSummaryChange = useCallback(
+    (roomId: string, summary: CleaningSummary) => {
+      setRooms((prev) =>
+        prev.map((r) => (r.id === roomId ? { ...r, cleaningSummary: summary } : r))
+      );
+    },
+    []
+  );
+
+  const handleCompleteCleaningFromCard = useCallback(
+    async (room: RoomWithSession) => {
+      if (inFlightRef.current.has(room.id)) return;
+      inFlightRef.current.add(room.id);
+      setBusyRooms((prev) => ({ ...prev, [room.id]: true }));
+      setError(null);
+
+      try {
+        await cleaningService.completeCleaning(room.id);
+        await load({ silent: true });
+        showToast(`Habitación ${room.number} → DISPONIBLE`);
+      } catch (e: unknown) {
+        const msg =
+          e instanceof Error
+            ? e.message
+            : 'No se pudo finalizar la limpieza de la habitación.';
+        setError(msg);
+        await load({ silent: true });
+      } finally {
+        inFlightRef.current.delete(room.id);
+        setBusyRooms((prev) => {
+          const next = { ...prev };
+          delete next[room.id];
+          return next;
+        });
+      }
+    },
+    [load, showToast]
+  );
+
   const handleConfirmExit = async () => {
     if (!confirmExit || confirmingExit) return;
     setConfirmingExit(true);
@@ -175,6 +227,10 @@ export default function RoomsGrid() {
 
   const selectedRoom = selectedId
     ? rooms.find((r) => r.id === selectedId) ?? null
+    : null;
+
+  const cleaningRoom = cleaningRoomId
+    ? rooms.find((r) => r.id === cleaningRoomId) ?? null
     : null;
 
   return (
@@ -247,6 +303,8 @@ export default function RoomsGrid() {
               busy={Boolean(busyRooms[room.id])}
               onSelectStatus={handleSelectStatus}
               onOpenSale={handleOpenSale}
+              onOpenCleaning={handleOpenCleaning}
+              onCompleteCleaning={handleCompleteCleaningFromCard}
               onExpiryWarning={handleExpiryWarning}
             />
           ))}
@@ -261,12 +319,24 @@ export default function RoomsGrid() {
           onAfterChange={async (action) => {
             await load({ silent: true });
 
+            if (action?.openCleaningRoomId) {
+              setCleaningRoomId(action.openCleaningRoomId);
+            }
+
             if (action?.goToPrintFolio) {
               nav(`/print/${encodeURIComponent(action.goToPrintFolio)}`);
             }
           }}
         />
       )}
+
+      <CleaningModal
+        open={Boolean(cleaningRoom)}
+        room={cleaningRoom}
+        onClose={() => setCleaningRoomId(null)}
+        onCompleted={() => load({ silent: true })}
+        onSummaryChange={handleCleaningSummaryChange}
+      />
 
       {/* Confirmación para salir de OCUPADA */}
       <Dialog

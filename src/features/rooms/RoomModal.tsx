@@ -113,7 +113,10 @@ export default function RoomModal(props: {
   open: boolean;
   room: RoomWithSession;
   onClose: () => void;
-  onAfterChange: (action?: { goToPrintFolio?: string }) => Promise<void> | void;
+  onAfterChange: (action?: {
+    goToPrintFolio?: string;
+    openCleaningRoomId?: string;
+  }) => Promise<void> | void;
 }) {
   const { open, room, onClose, onAfterChange } = props;
   const { showToast } = useToast();
@@ -501,7 +504,11 @@ export default function RoomModal(props: {
         expectedFolio: room.activeSession?.folio,
       });
       showToast(`Habitación ${room.number} → ${status}`);
-      await onAfterChange();
+      await onAfterChange(
+        room.status === 'OCUPADA' && status === 'POR ASEAR'
+          ? { openCleaningRoomId: room.id }
+          : undefined
+      );
       onClose();
     });
   }
@@ -1271,12 +1278,14 @@ export default function RoomModal(props: {
                 <Stack spacing={1.25} sx={{ mt: 0.5 }}>
                   {BACKUP_STATUS_ACTIONS.map((act) => {
                     const isCurrent = room.status === act.value;
+                    const blockedByCleaning =
+                      room.status === 'POR ASEAR' && act.value === 'DISPONIBLE';
                     return (
                       <Button
                         key={act.value}
                         size="large"
                         variant="outlined"
-                        disabled={loading || isCurrent}
+                        disabled={loading || isCurrent || blockedByCleaning}
                         onClick={() => setStatus(act.value)}
                         sx={(theme) => ({
                           justifyContent: 'space-between',

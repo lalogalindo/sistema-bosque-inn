@@ -28,3 +28,20 @@ COMPLETED — All local implementation, remote Supabase DEV migrations (001–00
 
 ## Remaining Issues
 - None.
+
+---
+
+## Feature: Room Cleaning Checklist (develop — Local Ready, SQL Pending Manual Execution)
+- **Implemented**: Per-room cleaning checklist lifecycle (`OCUPADA -> POR ASEAR` auto-starts cycle & opens `CleaningModal`; atomic per-task toggle; server-validated completion `POR ASEAR -> DISPONIBLE` in single transaction; manual bypass blocked on UI & API; maintenance `POR ASEAR -> CERRADA` cancels active cycle without reuse; ADMIN-only global template CRUD in `Usuarios > Checklist de limpieza`; active cycles snapshot template at start).
+- **Main Components**:
+  - Frontend: `src/features/cleaning/` (`CleaningChecklist.tsx`, `CleaningModal.tsx`, `CleaningProgress.tsx`, `CleaningSettings.tsx`, `useCleaning.ts`, `cleaning.service.ts`, `cleaning.types.ts`); minimal integration in `RoomCard.tsx`, `RoomsGrid.tsx`, `RoomStatusMenu.tsx`, `RoomModal.tsx`, `rooms.client.ts`, `UsersPage.tsx`.
+  - Backend: `server/src/services/cleaningOps.ts`; endpoints `GET/PUT /api/cleaning/template` (ADMIN), `GET /api/rooms/:id/cleaning`, `PATCH /api/rooms/:id/cleaning/tasks/:taskId`, `POST /api/rooms/:id/cleaning/complete`; integrated in `app.ts`, `hotelOps.ts`, `businessRules.ts`, `normalizers.ts`.
+- **Generated SQL**:
+  - Migration: `supabase/migrations/20261223220000_cleaning_checklist.sql` (creates `cleaning_tasks`, `room_cleaning`, partial unique index for 1 active cycle/room, RLS & grants, one-time seed of 8 tasks, initializes existing `POR ASEAR` rooms).
+  - Verification (read-only): `supabase/verification/verify_cleaning_checklist.sql`.
+- **Manual SQL Status**:
+  - DEV migration: **PENDIENTE DE EJECUCIÓN MANUAL**.
+  - PROD migration: **PENDIENTE DE EJECUCIÓN MANUAL** (ejecutar solo tras validar DEV).
+- **Pending Tests (post-SQL in DEV)**:
+  - Live end-to-end persistence across reload/devices, concurrent toggles in PostgreSQL, role enforcement (STAFF vs ADMIN), template changes isolating active cycles, and `devDb.integration.test.ts` update if needed.
+- **Resume Notes**: Branch is `develop`; no commits/pushes made. Run migration SQL in DEV, run verification SQL, then validate E2E before applying to PROD.
